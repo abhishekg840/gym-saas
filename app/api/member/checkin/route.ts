@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/member/checkin — geo-fenced mobile self check-in (Module 8.2).
@@ -27,12 +28,41 @@ const toNumber = (raw: unknown): number | null => {
 };
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['member', 'owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const memberId = body.member_id ?? body.memberId;
+  const rawMemberId = body.member_id ?? body.memberId;
+  const memberId = isUuid(rawMemberId)
+    ? rawMemberId
+    : auth.session.role === 'member'
+      ? auth.session.userId
+      : null;
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
+
+  if (auth.session.role === 'member' && memberId !== auth.session.userId) {
+    return NextResponse.json(
+      { ok: false, error: 'Forbidden: cannot check in for another member.' },
+      { status: 403 }
+    );
+  }
+
+  if (auth.session.role !== 'member' && auth.session.role !== 'super_admin') {
+    const { data: row } = await supabaseAdmin
+      .from('members')
+      .select('tenant_id')
+      .eq('id', memberId)
+      .maybeSingle();
+    if (!row || row.tenant_id !== auth.session.tenantId) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: member does not belong to your gym.' },
+        { status: 403 }
+      );
+    }
+  }
 
   const latitude = toNumber(body.latitude ?? body.lat);
   const longitude = toNumber(body.longitude ?? body.lon ?? body.lng);
@@ -47,7 +77,7 @@ export async function POST(request: Request) {
   const rawBranch = body.branch_id ?? body.branchId;
   const branchId = isUuid(rawBranch) ? rawBranch : null;
 
-  const { data, error } = await supabase.rpc('fn_member_self_checkin', {
+  const { data, error } = await supabaseAdmin.rpc('fn_member_self_checkin', {
     p_member_id: memberId,
     p_lat: latitude,
     p_lon: longitude,

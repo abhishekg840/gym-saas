@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, readJsonBody } from '@/lib/sqlstate';
-import { isUuid } from '@/lib/session';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 interface ExpenseItem {
   id: string;
@@ -17,12 +17,13 @@ interface ExpenseItem {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tenantId = searchParams.get('tenant_id') || '';
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
 
-  if (!isUuid(tenantId)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
+  const { searchParams } = new URL(request.url);
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     // Attempt to read from expenses table if exists, otherwise fallback to cfg:expenses ledger
@@ -61,11 +62,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
-  const tenantId = String(payload.tenant_id ?? '');
+  const scope = assertTenantScope(auth.session, payload.tenant_id ?? payload.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
   const title = String(payload.title ?? '').trim();
   const amount = Number(payload.amount) || 0;
   const category = String(payload.category ?? 'utilities');
@@ -74,8 +80,8 @@ export async function POST(request: Request) {
   const expenseDate = String(payload.expense_date || new Date().toISOString().slice(0, 10));
   const notes = payload.notes ? String(payload.notes).trim() : null;
 
-  if (!isUuid(tenantId) || !title || amount <= 0) {
-    return badRequest('tenant_id, title, and valid amount are required');
+  if (!title || amount <= 0) {
+    return badRequest('title and valid amount are required');
   }
 
   const newExpense: ExpenseItem = {
@@ -137,12 +143,17 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requireSession(request, ['owner', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id') || '';
-  const tenantId = searchParams.get('tenant_id') || '';
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
-  if (!id || !isUuid(tenantId)) {
-    return badRequest('id and valid tenant_id are required');
+  if (!id) {
+    return badRequest('id is required');
   }
 
   try {

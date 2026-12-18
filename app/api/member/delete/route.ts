@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/member/delete — hard delete (purge) a member and their records.
@@ -21,6 +22,9 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * any missing or mismatched tenant_id.
  */
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
@@ -28,16 +32,9 @@ export async function POST(request: Request) {
   const memberId = String(payload.member_id ?? payload.memberId ?? '');
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
 
-  // Tenant id: body takes precedence, cookie is the fallback. Never "no filter".
-  const tenantId =
-    String(payload.tenant_id ?? payload.tenantId ?? '') ||
-    readTenantCookie(request);
-  if (!tenantId || !isUuid(tenantId)) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const scope = assertTenantScope(auth.session, payload.tenant_id ?? payload.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     // 1. Purge attendance logs for this member in this tenant.

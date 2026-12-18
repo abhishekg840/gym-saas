@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { isPassWindowCurrent } from '@/lib/passtoken';
 import { verifyPassToken } from '@/lib/passtoken-server';
 import { resolveGrants } from '@/lib/entitlements';
 import { deny } from '@/lib/entitlements-server';
 import { databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * POST /api/scan/checkout — the gate's half of an EXIT (check-out) scan.
@@ -52,19 +53,15 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
-  const tenantId = String(payload.tenant_id ?? '') || readTenantCookie(request);
-  if (!tenantId || !isUuid(tenantId)) {
-    return NextResponse.json(
-      { allowed: false, reason: 'No gym selected. Sign in at the kiosk first.' },
-      { status: 403 }
-    );
-  }
+  const auth = await authorizeTenant(request, [payload.tenant_id, payload.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   // Signature first, claims second — always in that order, same as entry.
   const verification = verifyPassToken(String(payload.token ?? payload.qr ?? ''));
 
   if (!verification.ok) {
-    void supabase.from('attendances').insert([
+    void supabaseAdmin.from('attendances').insert([
       { tenant_id: tenantId, member_id: null, method: 'qr_kiosk_checkout', status: 'blocked_invalid_pass' },
     ]);
     if (verification.reason === 'forged') {
@@ -91,7 +88,7 @@ export async function POST(request: Request) {
   // hour's screenshot useless. Stamped server-side at mint time, so a client
   // cannot choose its own either.
   if (!isPassWindowCurrent(claims.t)) {
-    void supabase.from('attendances').insert([
+    void supabaseAdmin.from('attendances').insert([
       { tenant_id: tenantId, member_id: claims.id, method: 'qr_kiosk_checkout', status: 'blocked_stale' },
     ]);
     return NextResponse.json({
@@ -105,7 +102,7 @@ export async function POST(request: Request) {
 
   // The membership re-check, the same-day pairing, the duration and the OUT row
   // all happen inside fn_gate_checkout in one transaction.
-  const { data, error } = await supabase.rpc('fn_gate_checkout', {
+  const { data, error } = await supabaseAdmin.rpc('fn_gate_checkout', {
     p_tenant_id: tenantId,
     p_member_id: claims.id,
     p_method: 'qr_kiosk_checkout',

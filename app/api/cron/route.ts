@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { cronUnauthorized, isCronAuthorized } from '@/lib/cron-auth';
 
 /**
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
     const today = new Date().toISOString().split('T')[0];
 
     // Find all expired or expiring members today
-    const { data: expiringMembers, error } = await supabase
+    const { data: expiringMembers, error } = await supabaseAdmin
       .from('members')
       .select('id, full_name, phone, membership_end')
       .lte('membership_end', today);
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     // Auto mark status to expired
     if (expiringMembers && expiringMembers.length > 0) {
       const ids = expiringMembers.map((m: { id: string }) => m.id);
-      await supabase
+      await supabaseAdmin
         .from('members')
         .update({ status: 'expired' })
         .in('id', ids);
@@ -45,7 +45,7 @@ export async function GET(request: Request) {
       }).format(new Date());
       const istMidnight = `${todayDateStr}T00:00:00+05:30`;
 
-      const { data: openEntries } = await supabase
+      const { data: openEntries } = await supabaseAdmin
         .from('attendances')
         .select('id, tenant_id, member_id, punch_time, session_id, direction')
         .eq('status', 'granted')
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
       if (openEntries && openEntries.length > 0) {
         for (const entry of openEntries) {
           if (entry.direction === 'out') continue;
-          const { data: exitPunches } = await supabase
+          const { data: exitPunches } = await supabaseAdmin
             .from('attendances')
             .select('id')
             .eq('member_id', entry.member_id)
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
             const autoCheckoutTime = new Date(checkinTime + 120 * 60000).toISOString();
             const sessionId = entry.session_id || crypto.randomUUID();
 
-            await supabase.from('attendances').insert({
+            await supabaseAdmin.from('attendances').insert({
               tenant_id: entry.tenant_id,
               member_id: entry.member_id,
               punch_time: autoCheckoutTime,

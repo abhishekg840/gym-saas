@@ -5,8 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, CreditCard, Loader2 } from 'lucide-react';
 import PageHeader from '@/components/page-header';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readSession } from '@/lib/session';
+import { fetchServerSession, isUuid } from '@/lib/session';
 
 /**
  * /admin/billing/status — where Cashfree sends the owner back after checkout.
@@ -62,17 +61,22 @@ export default function BillingReturnPage() {
 
   // Same guard as the billing screen: members never land here.
   useEffect(() => {
-    const session = readSession();
-    if (!session) {
-      router.push('/login');
-      return;
-    }
-    if (session.role === 'member') {
-      router.replace('/member/dashboard');
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTenantId(isUuid(session.tenantId) ? session.tenantId : null);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      if (!session) {
+        router.push('/login');
+        return;
+      }
+      if (session.role === 'member') {
+        router.replace('/member/dashboard');
+        return;
+      }
+      setTenantId(isUuid(session.tenantId) ? session.tenantId : null);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   // Poll the owner read until this order's ledger row settles.
@@ -89,18 +93,32 @@ export default function BillingReturnPage() {
         setDetail('This return link has no order_id, so there is nothing to confirm.');
         return;
       }
-      const { data, error } = await supabase.rpc('fn_platform_billing_status', {
-        p_tenant_id: tenantId,
-      });
-      if (cancelled) return;
-      if (error) {
+      let payload: BillingStatus;
+      try {
+        const res = await fetch(
+          `/api/admin/billing/status?tenant_id=${encodeURIComponent(tenantId)}`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as {
+          ok?: boolean;
+          billing?: BillingStatus;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok || !json.ok || !json.billing) {
+          setPhase('error');
+          setDetail(json.error ?? 'Could not read your subscription.');
+          return;
+        }
+        payload = json.billing;
+      } catch {
+        if (cancelled) return;
         setPhase('error');
-        setDetail('Could not read your subscription. Has migration 0022 been run?');
+        setDetail('Could not read your subscription.');
         return;
       }
-      const payload = (data ?? {}) as BillingStatus;
       setStatus(payload);
-      const row = payload.invoices.find((entry) => entry.order_id === orderId) ?? null;
+      const row = (payload.invoices ?? []).find((entry) => entry.order_id === orderId) ?? null;
       setInvoice(row);
 
       if (row?.status === 'paid') {

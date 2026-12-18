@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, databaseError, readDeviceBody } from '@/lib/sqlstate';
 
 /**
@@ -57,7 +57,7 @@ export async function POST(request: Request) {
 
   const status = firstNonEmpty(body.status, body.result).toLowerCase();
 
-  const { data, error } = await supabase.rpc('fn_hardware_report_enrollment', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_report_enrollment', {
     p_api_key: apiKey,
     p_job_token: jobToken,
     p_status: status,

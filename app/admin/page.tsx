@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
 import { 
   Users, 
   AlertTriangle, 
@@ -62,7 +61,7 @@ import { useLiveCrowd } from '@/lib/live-crowd';
 import { gymClock, initialsOf, relativeTime } from '@/lib/live-attendance';
 import RfidLinkModal from '@/components/rfid-link-modal';
 import AttendanceChart from '@/components/attendance-chart';
-import { clearSession, readSession } from '@/lib/session';
+import { clearSession, fetchServerSession, isUuid, readSession } from '@/lib/session';
 import { waLink, waMessages } from '@/lib/whatsapp';
 import { useTenantGrants } from '@/lib/use-tenant-grants';
 import { useFeatureFlags } from '@/lib/use-feature-flags';
@@ -343,30 +342,35 @@ export default function GymDashboard() {
   const { branding: tenantBranding } = useTenantBranding();
 
   useEffect(() => {
-    const parsed = readSession();
-    if (!parsed) {
-      router.push('/login');
-      return;
-    }
+    let active = true;
+    void (async () => {
+      const verified = await fetchServerSession();
+      if (!active) return;
+      if (!verified) {
+        router.push('/login');
+        return;
+      }
 
-    // The session lives in localStorage, which only exists in the browser, so it
-    // can only be read after hydration — this setState is the effect's whole job.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSession(parsed);
-    if (parsed.role === 'receptionist') {
-      setCurrentRole('reception');
-    }
-    fetchPlans(parsed.tenantId);
-    fetchMembers(parsed.tenantId);
-    fetchTodayStats(parsed.tenantId);
-    // A card on /leads can hand a prospect over to this form. The payload sits
-    // in localStorage rather than the URL, so a phone number never lands in
-    // browser history, and takeEnrollPrefill clears it on read.
-    applyEnrollPrefill();
+      const urlTenant = new URLSearchParams(window.location.search).get('tenant_id');
+      const effectiveSession =
+        verified.role === 'super_admin' && isUuid(urlTenant)
+          ? { ...verified, tenantId: urlTenant }
+          : verified;
+
+      setSession(effectiveSession);
+      if (effectiveSession.role === 'receptionist') {
+        setCurrentRole('reception');
+      }
+      void fetchPlans(effectiveSession.tenantId);
+      void fetchMembers(effectiveSession.tenantId);
+      void fetchTodayStats(effectiveSession.tenantId);
+      applyEnrollPrefill();
+    })();
+    return () => {
+      active = false;
+    };
   }, [router]);
-  // Owner-only: read the tenant's platform subscription status via the
-  // fn_platform_billing_status RPC so the dashboard shows plan / expiry at a
-  // glance instead of forcing the owner to navigate away to check billing.
+  // Owner-only: read the tenant's platform subscription status via verified API route.
   useEffect(() => {
     let mounted = true;
     const load = async () => {
@@ -381,16 +385,19 @@ export default function GymDashboard() {
         setPlatformBilling(null);
         return;
       }
-      const { data, error } = await supabase.rpc('fn_platform_billing_status', {
-        p_tenant_id: tenantId,
-      });
-      if (!mounted) return;
-      if (error) {
-        setPlatformBilling(null);
-      } else {
-        setPlatformBilling((data ?? {}) as PlatformBilling);
+      try {
+        const res = await fetch(
+          `/api/admin/billing/status?tenant_id=${encodeURIComponent(tenantId)}`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as { ok?: boolean; billing?: PlatformBilling };
+        if (!mounted) return;
+        setPlatformBilling(res.ok && json.ok && json.billing ? json.billing : null);
+      } catch {
+        if (mounted) setPlatformBilling(null);
+      } finally {
+        if (mounted) setPlatformBillingLoading(false);
       }
-      setPlatformBillingLoading(false);
     };
     void load();
     return () => {
@@ -444,68 +451,69 @@ export default function GymDashboard() {
   }
 
   async function fetchPlans(tenantId?: string | null) {
-    let query = supabase.from('plans').select('id, name, duration_days, price');
-    if (tenantId) {
-      query = query.or(`tenant_id.eq.${tenantId},tenant_id.is.null`);
-    }
-    const { data } = await query;
-    if (data && data.length > 0) {
-      setPlans(data);
-      setSelectedPlanId(data[0].id);
-      setAmountPaid(data[0].price.toString());
+    if (!tenantId) return;
+    try {
+      const res = await fetch(`/api/plans?tenant_id=${encodeURIComponent(tenantId)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; plans?: Plan[] };
+      if (res.ok && json.ok && json.plans && json.plans.length > 0) {
+        setPlans(json.plans);
+        setSelectedPlanId(json.plans[0].id);
+        setAmountPaid(String(json.plans[0].price));
+      }
+    } catch (err) {
+      console.error('Plans fetch error:', err);
     }
   }
 
   async function fetchMembers(tenantId?: string | null) {
-    // Never run this unscoped: with no gym on the session the query would return
-    // every tenant's members. The dashboard is always a single-gym view.
     if (!tenantId) {
       setMembers([]);
       console.warn('Member list not loaded: no gym is linked to this session.');
       return;
     }
 
-    const { data, error } = await supabase
-      .from('members')
-      .select('*, plans(name)')
-      .eq('tenant_id', tenantId)
-      .order('created_at', { ascending: false });
-
-    if (data) setMembers(data as unknown as Member[]);
-    if (error) console.error('Fetch error:', error.message);
+    try {
+      const res = await fetch(`/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; members?: Member[]; error?: string };
+      if (res.ok && json.ok && Array.isArray(json.members)) {
+        setMembers(json.members);
+      } else {
+        console.error('Fetch error:', json.error ?? res.statusText);
+      }
+    } catch (err) {
+      console.error('Fetch error:', err);
+    }
   }
 
-  /**
-   * Read-only day metrics for the overview panels: today's invoices (revenue)
-   * and today's punches (attendance numbers). Both queries are tenant-scoped
-   * with the same eq-filter pattern fetchMembers uses, they only ever read
-   * tables this console already reads, and a failure degrades to "—" instead of
-   * breaking the desk. No pre-existing query is modified.
-   */
   async function fetchTodayStats(tenantId?: string | null) {
     if (!tenantId) return;
-    const dayStart = istDayStartIso();
-
-    const [invoices, punches] = await Promise.all([
-      supabase
-        .from('invoices')
-        .select('amount')
-        .eq('tenant_id', tenantId)
-        .gte('issued_at', dayStart),
-      supabase
-        .from('attendances')
-        .select('punch_time, direction, member_id')
-        .eq('tenant_id', tenantId)
-        .gte('punch_time', dayStart),
-    ]);
-
-    if (invoices.data) {
-      setTodayRevenue(
-        invoices.data.reduce((sum: number, row: { amount: unknown }) => sum + (Number(row.amount) || 0), 0)
+    try {
+      const res = await fetch(
+        `/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}&include=stats`,
+        { credentials: 'same-origin', cache: 'no-store' }
       );
-      setPaymentCount(invoices.data.length);
+      const json = (await res.json()) as {
+        ok?: boolean;
+        stats?: {
+          todayRevenue?: number;
+          paymentCount?: number;
+          punches?: Array<{ punch_time: string; direction: string | null; member_id: string | null }>;
+        };
+      };
+      if (res.ok && json.ok && json.stats) {
+        setTodayRevenue(Number(json.stats.todayRevenue ?? 0));
+        setPaymentCount(Number(json.stats.paymentCount ?? 0));
+        setAttStats(computeDayAttendance(json.stats.punches ?? []));
+      }
+    } catch {
+      // Degrades to "—" without blocking the desk
     }
-    if (punches.data) setAttStats(computeDayAttendance(punches.data));
   }
 
   function handleLogout() {
@@ -553,49 +561,36 @@ export default function GymDashboard() {
     // reject on a network drop, and an escaped error would leave the button
     // stuck on "Enrolling..." with no message. Everything lands in enrollError.
     try {
-      const chosenPlan = plans.find(p => p.id === selectedPlanId);
-      const durationDays = chosenPlan ? chosenPlan.duration_days : 30;
-
-      const endDate = new Date();
-      endDate.setDate(endDate.getDate() + durationDays);
       const feeAmount = parseFloat(amountPaid) || 0;
 
-      const { data: memberData, error: memberError } = await supabase
-        .from('members')
-        .insert([
-          {
-            full_name: name.trim(),
-            phone: phone.trim(),
-            email: email.trim() || null,
-            emergency_contact: emergencyPhone.trim() || null,
-            biometric_id: biometricId ? parseInt(biometricId) : null,
-            plan_id: selectedPlanId || null,
-            amount_paid: feeAmount,
-            // Sent explicitly because both server-side enrolment paths
-            // (fn_lead_convert_to_member and the transfer function) set it too:
-            // the desk payload must not depend on an unknown column default.
-            membership_start: new Date().toISOString().split('T')[0],
-            membership_end: endDate.toISOString().split('T')[0],
-            status: 'active',
-            tenant_id: session?.tenantId || null
-          }
-        ])
-        .select()
-        .single();
+      const res = await fetch('/api/admin/members', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: session?.tenantId || null,
+          full_name: name.trim(),
+          phone: phone.trim(),
+          email: email.trim() || null,
+          emergency_contact: emergencyPhone.trim() || null,
+          biometric_id: biometricId ? parseInt(biometricId, 10) : null,
+          plan_id: selectedPlanId || null,
+          amount_paid: feeAmount,
+          payment_method: 'Cash/UPI',
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        member?: Member;
+      };
 
-      if (memberError || !memberData) {
-        setEnrollError(describeEnrollError(memberError));
+      if (!res.ok || !json.ok || !json.member) {
+        setEnrollError(describeEnrollError({ message: json.error ?? 'The member could not be enrolled.' }));
         return;
       }
 
-      await supabase.from('invoices').insert([
-        {
-          member_id: memberData.id,
-          amount: feeAmount,
-          payment_method: 'Cash/UPI',
-          status: 'paid'
-        }
-      ]);
+      const memberData = json.member;
 
       setName('');
       setPhone('');
@@ -634,7 +629,8 @@ export default function GymDashboard() {
         endDate: memberData.membership_end,
       });
 
-      fetchMembers(session?.tenantId);
+      void fetchMembers(session?.tenantId);
+      void fetchTodayStats(session?.tenantId);
     } catch (err) {
       setEnrollError(
         err instanceof Error ? err.message : 'Enrollment failed unexpectedly. Please retry.'
@@ -646,32 +642,30 @@ export default function GymDashboard() {
 
   async function renewMember(member: Member) {
     setActionId(member.id);
-    const currentEnd = new Date(member.membership_end);
-    const today = new Date();
-    const baseDate = currentEnd > today ? currentEnd : today;
-
-    baseDate.setDate(baseDate.getDate() + 30);
-    const newEndStr = baseDate.toISOString().split('T')[0];
-
-    const { error } = await supabase
-      .from('members')
-      .update({ membership_end: newEndStr, status: 'active' })
-      .eq('id', member.id);
-
-    if (!error) {
-      await supabase.from('invoices').insert([
-        {
+    try {
+      const res = await fetch('/api/admin/members', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: session?.tenantId ?? null,
           member_id: member.id,
+          duration_days: 30,
           amount: member.amount_paid || 1500,
-          payment_method: 'Renewal',
-          status: 'paid'
-        }
-      ]);
-      fetchMembers(session?.tenantId);
-    } else {
-      alert(error.message);
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok && json.ok) {
+        void fetchMembers(session?.tenantId);
+        void fetchTodayStats(session?.tenantId);
+      } else {
+        alert(json.error ?? 'Could not renew membership.');
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Renewal failed.');
+    } finally {
+      setActionId(null);
     }
-    setActionId(null);
   }
 
   async function deleteMember(member: Member) {
@@ -714,7 +708,8 @@ export default function GymDashboard() {
       }
 
       alert('Member permanently removed');
-      fetchMembers(session?.tenantId);
+      void fetchMembers(session?.tenantId);
+      void fetchTodayStats(session?.tenantId);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Delete failed.');
     } finally {
@@ -864,18 +859,24 @@ export default function GymDashboard() {
   }
 
   async function viewLatestInvoice(memberId: string) {
-    const { data } = await supabase
-      .from('invoices')
-      .select('id')
-      .eq('member_id', memberId)
-      .order('issued_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    try {
+      const params = new URLSearchParams({ member_id: memberId, limit: '1' });
+      if (session?.tenantId) params.set('tenant_id', session.tenantId);
 
-    if (data) {
-      window.open(`/invoice/${data.id}`, '_blank');
-    } else {
-      alert('No invoice receipt generated yet.');
+      const res = await fetch(`/api/invoices?${params.toString()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; invoices?: Array<{ id: string }> };
+      const latest = json.invoices?.[0];
+
+      if (res.ok && json.ok && latest?.id) {
+        window.open(`/invoice/${latest.id}`, '_blank');
+      } else {
+        alert('No invoice receipt generated yet.');
+      }
+    } catch {
+      alert('Could not load latest invoice receipt.');
     }
   }
 
@@ -885,18 +886,19 @@ export default function GymDashboard() {
     const gymName = session?.tenantName || 'Fitness Club';
     const gymTitle = encodeURIComponent(gymName);
 
-    // The VPA comes from this gym's own tenant row (P0-4) — never a baked-in
-    // personal Paytm QR. A gym that has not configured one gets neutral copy
-    // and a nudge to save it under Settings → Payments (UPI).
     let vpa: string | null = null;
     if (session?.tenantId) {
-      const { data: tenant } = await supabase
-        .from('tenants')
-        .select('upi_id')
-        .eq('id', session.tenantId)
-        .maybeSingle();
-      const stored = typeof tenant?.upi_id === 'string' ? tenant.upi_id.trim() : '';
-      vpa = stored || null;
+      try {
+        const res = await fetch(
+          `/api/admin/members?tenant_id=${encodeURIComponent(session.tenantId)}&mode=options&include=tenant`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as { ok?: boolean; tenant?: { upi_id?: string | null } };
+        const stored = typeof json.tenant?.upi_id === 'string' ? json.tenant.upi_id.trim() : '';
+        vpa = stored || null;
+      } catch {
+        vpa = null;
+      }
     }
 
     const amount = member.amount_paid || 1500;

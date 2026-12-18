@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * POST /api/store/checkout — the till (Module 3.4).
@@ -36,9 +37,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const rawTenant = body.tenant_id ?? body.tenantId;
-  const tenantId = isUuid(rawTenant) ? rawTenant : readTenantCookie(request);
-  if (!tenantId || !isUuid(tenantId)) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const rawItems = body.items ?? body.lines ?? body.cart;
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
   const rawBranch = body.branch_id ?? body.branchId;
   const branchId = isUuid(rawBranch) ? rawBranch : null;
 
-  const { data, error } = await supabase.rpc('fn_store_checkout', {
+  const { data, error } = await supabaseAdmin.rpc('fn_store_checkout', {
     p_tenant_id: tenantId,
     p_items: lines,
     p_member_id: memberId,
@@ -110,7 +111,7 @@ export async function POST(request: Request) {
     : null;
 
   if (invoiceId) {
-    await supabase
+    await supabaseAdmin
       .from('invoices')
       .update({
         items: invoiceItems,
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
   }
 
   if (branchId && orderId) {
-    const { data: branchRow } = await supabase
+    const { data: branchRow } = await supabaseAdmin
       .from('branches')
       .select('id')
       .eq('id', branchId)
@@ -129,9 +130,9 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (branchRow) {
-      await supabase.from('orders').update({ branch_id: branchId }).eq('id', orderId);
+      await supabaseAdmin.from('orders').update({ branch_id: branchId }).eq('id', orderId);
       if (invoiceId) {
-        await supabase.from('invoices').update({ branch_id: branchId }).eq('id', invoiceId);
+        await supabaseAdmin.from('invoices').update({ branch_id: branchId }).eq('id', invoiceId);
       }
     }
   }

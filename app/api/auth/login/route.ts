@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid, normalizePhone10, type GymSession } from '@/lib/session';
+import { attachSessionCookie, signPortalToken } from '@/lib/auth-session';
+import { MissingEnvError } from '@/lib/env';
 
 /**
  * POST /api/auth/login — mandatory credentials for owners and members.
@@ -78,7 +80,7 @@ async function verify(
   identifier: string,
   password: string
 ): Promise<{ row: StaffRow | MemberRow | null; missing: boolean; fault?: string }> {
-  const { data, error } = await supabase.rpc(fn, {
+  const { data, error } = await supabaseAdmin.rpc(fn, {
     p_identifier: identifier,
     p_password: password,
   });
@@ -209,6 +211,24 @@ export async function POST(request: Request) {
       );
     }
 
+    const resolveTenantMeta = async (tenantId: string | null | undefined) => {
+      if (!isUuid(tenantId)) return { tenantName: null, tenantPhone: null };
+      const { data: tRow } = await supabaseAdmin
+        .from('tenants')
+        .select('name, phone')
+        .eq('id', tenantId)
+        .maybeSingle();
+      return {
+        tenantName: typeof tRow?.name === 'string' ? tRow.name : null,
+        tenantPhone: typeof tRow?.phone === 'string' ? tRow.phone : null,
+      };
+    };
+
+    const [staffTenantMeta, memberTenantMeta] = await Promise.all([
+      resolveTenantMeta(staffRow?.tenant_id),
+      resolveTenantMeta(memberRow?.tenant_id),
+    ]);
+
     const staffSession: GymSession | null = staffRow
       ? {
           userId: staffRow.user_id,
@@ -216,6 +236,8 @@ export async function POST(request: Request) {
           name: staffRow.full_name ?? 'Staff',
           phone: staffRow.phone ?? '',
           tenantId: isUuid(staffRow.tenant_id) ? staffRow.tenant_id : null,
+          tenantName: staffTenantMeta.tenantName,
+          tenantPhone: staffTenantMeta.tenantPhone,
           // Carried so the client can force the change-password screen.
           passwordMustChange: Boolean(staffRow.password_must_change),
           userIdForPassword: staffRow.user_id,
@@ -229,6 +251,8 @@ export async function POST(request: Request) {
           name: memberRow.full_name ?? 'Member',
           phone: memberRow.phone ?? '',
           tenantId: isUuid(memberRow.tenant_id) ? memberRow.tenant_id : null,
+          tenantName: memberTenantMeta.tenantName,
+          tenantPhone: memberTenantMeta.tenantPhone,
           username: memberRow.username ?? null,
           passwordMustChange: Boolean(memberRow.password_must_change),
           userIdForPassword: memberRow.member_id,
@@ -238,9 +262,22 @@ export async function POST(request: Request) {
     // Both accounts, one correct password: let the person choose. Safe to offer
     // because authentication has ALREADY succeeded for each side.
     if (staffSession && memberSession) {
+      const portalToken = await signPortalToken({
+        owner: {
+          userId: staffSession.userId,
+          role: staffSession.role,
+          tenantId: staffSession.tenantId ?? null,
+        },
+        member: {
+          userId: memberSession.userId,
+          role: 'member',
+          tenantId: memberSession.tenantId ?? null,
+        },
+      });
       return NextResponse.json({
         ok: true,
         portals: { owner: staffSession, member: memberSession },
+        portal_token: portalToken,
       });
     }
 
@@ -255,15 +292,32 @@ export async function POST(request: Request) {
     // A super admin owns the platform rather than a gym; skip the forced change
     // so the platform console is never gated on a per-gym credential.
     if (session.passwordMustChange && session.role !== 'super_admin') {
-      return NextResponse.json({
+      const res = NextResponse.json({
         ok: true,
         session,
         requires_password_change: true,
       });
+      return await attachSessionCookie(res, {
+        userId: session.userId,
+        role: session.role,
+        tenantId: session.tenantId ?? null,
+      });
     }
 
-    return NextResponse.json({ ok: true, session });
+    const res = NextResponse.json({ ok: true, session });
+    return await attachSessionCookie(res, {
+      userId: session.userId,
+      role: session.role,
+      tenantId: session.tenantId ?? null,
+    });
   } catch (err) {
+    if (err instanceof MissingEnvError) {
+      console.error('[auth/login] missing server env:', err.envKey);
+      return NextResponse.json(
+        { ok: false, reason: 'Authentication is not configured on this server.' },
+        { status: 503 }
+      );
+    }
     // Logged rather than swallowed: an unexpected throw here is a deployment
     // fault, and without this line the only evidence is a generic 500.
     console.error('[auth/login] unexpected error:', err);

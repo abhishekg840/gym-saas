@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, readJsonBody } from '@/lib/sqlstate';
 import { isUuid } from '@/lib/session';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 interface PayoutLog {
   id: string;
@@ -15,12 +16,13 @@ interface PayoutLog {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tenantId = searchParams.get('tenant_id') || '';
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
 
-  if (!isUuid(tenantId)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
+  const { searchParams } = new URL(request.url);
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     // 1. Fetch trainers
@@ -75,15 +77,17 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenant_id = String(body.tenant_id ?? '');
+  const scope = assertTenantScope(auth.session, body.tenant_id ?? body.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenant_id = scope.tenantId;
   const action = String(body.action ?? '');
-  if (!isUuid(tenant_id)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
 
   try {
     if (action === 'create_trainer') {

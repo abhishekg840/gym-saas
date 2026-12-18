@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -47,6 +47,7 @@ export function LoginForm() {
   const loggedOut = isLoggedOutLanding();
 
   const [portalChoice, setPortalChoice] = useState<PortalPair | null>(null);
+  const [portalToken, setPortalToken] = useState<string | null>(null);
 
   const isDualRole = portalChoice !== null;
 
@@ -84,6 +85,7 @@ export function LoginForm() {
         reason?: string;
         session?: GymSession;
         portals?: PortalPair;
+        portal_token?: string;
         requires_password_change?: boolean;
       };
 
@@ -95,6 +97,7 @@ export function LoginForm() {
 
       if (result.portals) {
         setPortalChoice(result.portals);
+        setPortalToken(result.portal_token ?? null);
         setLoading(false);
         return;
       }
@@ -118,8 +121,28 @@ export function LoginForm() {
     }
   }
 
-  function choosePortal(session: GymSession) {
+  async function choosePortal(session: GymSession, choice: 'owner' | 'member') {
+    if (portalToken) {
+      try {
+        const res = await fetch('/api/auth/select-portal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ portal_token: portalToken, choice }),
+        });
+        if (!res.ok) {
+          setErrorMsg('Portal selection expired. Please sign in again.');
+          setPortalChoice(null);
+          setPortalToken(null);
+          return;
+        }
+      } catch {
+        setErrorMsg('Could not reach the server.');
+        return;
+      }
+    }
     setPortalChoice(null);
+    setPortalToken(null);
     finish(session);
   }
 
@@ -248,7 +271,7 @@ export function LoginForm() {
 
             <button
               type="button"
-              onClick={() => choosePortal(portalChoice.owner)}
+              onClick={() => void choosePortal(portalChoice.owner, 'owner')}
               className="w-full flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-emerald-300 hover:bg-emerald-50/50 active:scale-[0.99]"
             >
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
@@ -265,7 +288,7 @@ export function LoginForm() {
 
             <button
               type="button"
-              onClick={() => choosePortal(portalChoice.member)}
+              onClick={() => void choosePortal(portalChoice.member, 'member')}
               className="w-full flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 active:scale-[0.99]"
             >
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">

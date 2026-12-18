@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -12,7 +12,7 @@ import {
   Lock,
   ShieldCheck,
 } from 'lucide-react';
-import { readSession, writeSession } from '@/lib/session';
+import { fetchServerSession, readSession, writeSession, type GymSession } from '@/lib/session';
 
 /**
  * /setup-password — forced credential replacement for accounts still holding a
@@ -48,9 +48,18 @@ const RULES = [
 export default function SetupPasswordPage() {
   const router = useRouter();
 
-  // The gym session, which login wrote before redirecting here.
-  const session = readSession();
+  const [session, setSession] = useState<GymSession | null>(() => readSession());
   const isMember = session?.role === 'member';
+
+  useEffect(() => {
+    let active = true;
+    void fetchServerSession().then((verified) => {
+      if (active && verified) setSession(verified);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
@@ -118,7 +127,15 @@ export default function SetupPasswordPage() {
       // the user is sent straight back here forever.
       writeSession({ ...session, passwordMustChange: false });
 
-      router.replace(isMember ? '/member/dashboard' : '/');
+      if (isMember) {
+        router.replace('/member/dashboard');
+      } else if (session.role === 'super_admin') {
+        router.replace('/super-admin');
+      } else if (session.role === 'receptionist') {
+        router.replace('/scan');
+      } else {
+        router.replace('/admin');
+      }
     } catch {
       setError('Could not reach the server. Check your connection and try again.');
     } finally {

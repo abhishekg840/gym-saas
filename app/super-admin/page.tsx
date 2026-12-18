@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { writeSession } from '@/lib/session';
+import { fetchServerSession, writeSession } from '@/lib/session';
 import { 
   Building2, 
   CheckCircle2, 
@@ -214,9 +214,9 @@ export default function SuperAdminPortal() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'expiring'>('all');
   const [loading, setLoading] = useState(true);
 
-  // Super Admin Password in memory for this session
-  const [adminPassword, setAdminPassword] = useState('Vyroniq@2026');
-  const [authRequired, setAuthRequired] = useState(false);
+  // Super Admin Password in memory for this session (never hardcoded)
+  const [adminPassword, setAdminPassword] = useState('');
+  const [authRequired, setAuthRequired] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -227,7 +227,7 @@ export default function SuperAdminPortal() {
   const [ownerName, setOwnerName] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
   const [tier, setTier] = useState('pro');
-  const [initialPassword, setInitialPassword] = useState('1234');
+  const [initialPassword, setInitialPassword] = useState('');
   const [deployBusy, setDeployBusy] = useState(false);
 
   // Broadcast Announcement Modal
@@ -260,7 +260,7 @@ export default function SuperAdminPortal() {
   // Tab 2: Owner & Security Fields
   const [editOwnerName, setEditOwnerName] = useState('');
   const [editOwnerPhone, setEditOwnerPhone] = useState('');
-  const [newOwnerPassword, setNewOwnerPassword] = useState('1234');
+  const [newOwnerPassword, setNewOwnerPassword] = useState('');
 
   // Tab 3: SaaS Billing & Tiers Fields
   const [editTier, setEditTier] = useState('pro');
@@ -289,15 +289,15 @@ export default function SuperAdminPortal() {
   // Tab 10: Kill Switch Confirmation
   const [killSwitchConfirmed, setKillSwitchConfirmed] = useState(false);
 
-  // Load Master Platform Telemetry
-  const loadMasterData = useCallback(async (pwd: string) => {
+  // Load Master Platform Telemetry (authenticated via HttpOnly vyroniq_session cookie)
+  const loadMasterData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/super-admin/tenants?password=${encodeURIComponent(pwd)}`);
+      const res = await fetch('/api/super-admin/tenants', { credentials: 'same-origin' });
       const result = await res.json();
 
       if (!res.ok || !result.ok) {
-        if (res.status === 401) {
+        if (res.status === 401 || res.status === 403) {
           setAuthRequired(true);
           return;
         }
@@ -318,8 +318,20 @@ export default function SuperAdminPortal() {
   }, []);
 
   useEffect(() => {
-    void loadMasterData(adminPassword);
-  }, [adminPassword, loadMasterData]);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      if (session?.role === 'super_admin') {
+        void loadMasterData();
+      } else {
+        setAuthRequired(true);
+        setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadMasterData]);
 
   // Open 10-Tab Enterprise Modal for Tenant
   const openTenantModal = (t: Tenant, defaultTab: TenantModalTab = 'general') => {
@@ -342,7 +354,7 @@ export default function SuperAdminPortal() {
 
     setEditOwnerName(t.owner_name || '');
     setEditOwnerPhone(t.phone || '');
-    setNewOwnerPassword('1234');
+    setNewOwnerPassword('');
 
     setEditTier((t.subscription_tier || 'pro').toLowerCase());
     setExactExpiryDate(t.subscription_expires_at ? t.subscription_expires_at.slice(0, 10) : '');
@@ -399,7 +411,6 @@ export default function SuperAdminPortal() {
     try {
       const payload = {
         action: 'update_tenant_comprehensive',
-        password: adminPassword,
         tenant_id: activeModalTenant.id,
         name: editName,
         slug: editSlug,
@@ -422,6 +433,7 @@ export default function SuperAdminPortal() {
 
       const res = await fetch('/api/super-admin/tenants', {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -430,7 +442,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Update failed.');
 
       setModalNotice({ message: 'Settings saved successfully!', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Update failed.', kind: 'bad' });
     } finally {
@@ -445,10 +457,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'reset_owner_password',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           new_password: newOwnerPassword,
         }),
@@ -457,7 +469,7 @@ export default function SuperAdminPortal() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Password reset failed.');
 
-      setModalNotice({ message: `Success! Owner password reset to: ${newOwnerPassword}`, kind: 'ok' });
+      setModalNotice({ message: 'Owner password updated. Owner must change it on next sign-in.', kind: 'ok' });
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error resetting PIN.', kind: 'bad' });
     } finally {
@@ -472,10 +484,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'extend_saas',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           days,
           tier: editTier,
@@ -486,7 +498,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Extension failed.');
 
       setModalNotice({ message: `License extended by ${days} days! New Expiry: ${formatSafeDate(data.new_expiry)}`, kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Failed to extend license.', kind: 'bad' });
     } finally {
@@ -502,10 +514,10 @@ export default function SuperAdminPortal() {
       const newIso = new Date(exactExpiryDate).toISOString();
       const res = await fetch('/api/super-admin/tenants', {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'extend_saas',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           exact_expiry: newIso,
           tier: editTier,
@@ -516,7 +528,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to set expiry.');
 
       setModalNotice({ message: `SaaS Expiry updated to: ${formatSafeDate(newIso)}`, kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error setting expiry.', kind: 'bad' });
     } finally {
@@ -529,10 +541,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'toggle_saas_hold',
-          password: adminPassword,
           tenant_id: tenantId,
         }),
       });
@@ -541,7 +553,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Action failed.');
 
       setModalNotice({ message: `SaaS status toggled to: ${data.status.toUpperCase()}`, kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to toggle status.');
     }
@@ -553,10 +565,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'remote_unlock',
-          password: adminPassword,
           tenant_id: tenantId,
           device_id: deviceId || null,
         }),
@@ -566,7 +578,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Unlock command failed.');
 
       setModalNotice({ message: 'Unlock pulse received by turnstile gateway!', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error pulsing device.', kind: 'bad' });
     } finally {
@@ -581,10 +593,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'add_device',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           device_name: newDevName,
           device_type: newDevType,
@@ -598,7 +610,7 @@ export default function SuperAdminPortal() {
       setNewDevName('');
       setNewDevIp('');
       setModalNotice({ message: 'Hardware gateway registered!', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error adding device.', kind: 'bad' });
     } finally {
@@ -615,10 +627,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'delete_device',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           device_id: deviceId,
         }),
@@ -628,7 +640,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to delete device.');
 
       setModalNotice({ message: 'Hardware device unlinked.', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error removing device.', kind: 'bad' });
     }
@@ -641,10 +653,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'update_flags_bulk',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           flags: editFlags,
         }),
@@ -654,7 +666,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to update flags.');
 
       setModalNotice({ message: 'All 15 feature flags synced to Gym Owner dashboard!', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error saving flags.', kind: 'bad' });
     } finally {
@@ -669,10 +681,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'add_credits',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
           type,
           amount,
@@ -683,7 +695,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to add credits.');
 
       setModalNotice({ message: `Added ${amount} ${type.toUpperCase()} credits. New Balance: ${data.new_balance}`, kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error adding credits.', kind: 'bad' });
     } finally {
@@ -703,10 +715,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'quarantine_tenant',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
         }),
       });
@@ -716,7 +728,7 @@ export default function SuperAdminPortal() {
 
       alert(`EMERGENCY LOCKDOWN COMPLETE: Tenant "${activeModalTenant.name}" has been quarantined.`);
       setModalNotice({ message: 'Tenant quarantined. All 15 flags revoked and gates offline.', kind: 'bad' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Quarantine failed.');
     } finally {
@@ -731,10 +743,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'restore_quarantine',
-          password: adminPassword,
           tenant_id: activeModalTenant.id,
         }),
       });
@@ -743,7 +755,7 @@ export default function SuperAdminPortal() {
       if (!res.ok || !data.ok) throw new Error(data.error || 'Restoration failed.');
 
       setModalNotice({ message: 'Tenant restored from quarantine! All access restored.', kind: 'ok' });
-      void loadMasterData(adminPassword);
+      void loadMasterData();
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Restoration failed.', kind: 'bad' });
     } finally {
@@ -756,10 +768,10 @@ export default function SuperAdminPortal() {
     try {
       const res = await fetch('/api/super-admin/tenants', {
         method: 'PATCH',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'impersonate',
-          password: adminPassword,
           tenant_id: tenantId,
         }),
       });
@@ -769,7 +781,7 @@ export default function SuperAdminPortal() {
 
       if (data.session) {
         writeSession(data.session);
-        window.open('/admin', '_blank');
+        window.open(`/admin?tenant_id=${encodeURIComponent(tenantId)}`, '_blank');
       }
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to impersonate tenant.');
@@ -840,7 +852,7 @@ export default function SuperAdminPortal() {
             </button>
 
             <button
-              onClick={() => void loadMasterData(adminPassword)}
+              onClick={() => void loadMasterData()}
               disabled={loading}
               title="Refresh Telemetry"
               className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 shadow-sm transition hover:bg-slate-50"
@@ -2108,10 +2120,10 @@ export default function SuperAdminPortal() {
                 try {
                   const res = await fetch('/api/super-admin/tenants', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                       action: 'create_tenant',
-                      password: adminPassword,
                       name: gymName,
                       slug,
                       owner_name: ownerName,
@@ -2127,7 +2139,7 @@ export default function SuperAdminPortal() {
                   setSlug('');
                   setOwnerName('');
                   setOwnerPhone('');
-                  void loadMasterData(adminPassword);
+                  void loadMasterData();
                 } catch (err: unknown) {
                   alert(err instanceof Error ? err.message : 'Error creating gym.');
                 } finally {
@@ -2210,10 +2222,12 @@ export default function SuperAdminPortal() {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Initial Owner PIN</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Initial Owner Password (8+ chars)</label>
                   <input
-                    type="text"
+                    type="password"
                     required
+                    minLength={8}
+                    placeholder="Min 8 characters"
                     value={initialPassword}
                     onChange={(e) => setInitialPassword(e.target.value)}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-slate-900 focus:border-emerald-500 focus:outline-none"
@@ -2260,10 +2274,10 @@ export default function SuperAdminPortal() {
                 try {
                   const res = await fetch('/api/super-admin/tenants', {
                     method: 'POST',
+                    credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                       action: 'broadcast_announcement',
-                      password: adminPassword,
                       title: broadcastTitle,
                       message: broadcastMessage,
                     }),
@@ -2341,16 +2355,19 @@ export default function SuperAdminPortal() {
                 setAuthBusy(true);
                 setAuthError(null);
                 try {
-                  const res = await fetch(`/api/super-admin/tenants?password=${encodeURIComponent(adminPassword)}`);
-                  const result = await res.json();
-                  if (!res.ok || !result.ok) {
-                    setAuthError(result.error || 'Invalid password. Try Vyroniq@2026');
+                  const authRes = await fetch('/api/super-admin/auth', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: adminPassword }),
+                  });
+                  const authResult = await authRes.json();
+                  if (!authRes.ok || !authResult.ok) {
+                    setAuthError(authResult.error || 'Invalid super admin password.');
                     return;
                   }
-                  setTenants((result.tenants ?? []) as Tenant[]);
-                  setDevices((result.devices ?? []) as HardwareDeviceRow[]);
-                  if (result.metrics) setMetrics(result.metrics as PlatformMetrics);
-                  setAuthRequired(false);
+                  setAdminPassword('');
+                  await loadMasterData();
                 } catch {
                   setAuthError('Connection failed.');
                 } finally {

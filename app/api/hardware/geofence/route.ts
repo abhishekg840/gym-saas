@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import {
   DEFAULT_GEOFENCE_RADIUS,
   parseCoordinate,
   type GymGeofence,
 } from '@/lib/geofence';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/hardware/geofence — Module 2.2 configuration side.
@@ -50,16 +51,11 @@ function optionalCoordinate(raw: unknown): { value: number | null; invalid: bool
 }
 
 export async function GET(request: Request) {
-  const tenantId =
-    new URL(request.url).searchParams.get('tenant_id') ?? readTenantCookie(request);
-  if (!isUuid(tenantId)) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('tenants')
     .select(TENANT_FIELDS)
     .eq('id', tenantId)
@@ -76,13 +72,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = body.tenant_id ?? body.tenantId ?? readTenantCookie(request);
-  if (!isUuid(tenantId)) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId], ['owner', 'super_admin']);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const latitude = optionalCoordinate(body.latitude);
   if (latitude.invalid) {
@@ -130,7 +122,7 @@ export async function POST(request: Request) {
   // repeats the checks above verbatim -- those exist to give the person at the
   // desk a fast, specific message; the function is what actually guarantees the
   // invariant for every caller -- and answers with the saved row as jsonb.
-  const { data, error } = await supabase.rpc('fn_tenant_set_geofence', {
+  const { data, error } = await supabaseAdmin.rpc('fn_tenant_set_geofence', {
     p_tenant_id: tenantId,
     p_latitude: latitude.value,
     p_longitude: longitude.value,

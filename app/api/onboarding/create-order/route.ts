@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
   // Step 3. Record the PENDING order so the webhook can reconcile by order_id.
   //        fn_onboarding_record_order keeps the amount server-derived, so a
   //        tampered body can never reprice the payment.
-  const { error: ledgerError } = await supabase.rpc('fn_onboarding_record_order', {
+  const { error: ledgerError } = await supabaseAdmin.rpc('fn_onboarding_record_order', {
     p_order_id: orderId,
     p_payment_session_id: String(cfJson.payment_session_id),
     p_name: name,

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/store/pickups — the desk fulfilment queue (Module 3.4 + Phase 5).
@@ -29,11 +30,11 @@ const MISSING_TENANT =
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const rawTenant = url.searchParams.get('tenant_id');
-  const tenantId = isUuid(rawTenant) ? rawTenant : readTenantCookie(request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase.rpc('fn_store_pending_reservations', {
+  const { data, error } = await supabaseAdmin.rpc('fn_store_pending_reservations', {
     p_tenant_id: tenantId,
   });
 
@@ -48,9 +49,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const rawTenant = body.tenant_id ?? body.tenantId;
-  const tenantId = isUuid(rawTenant) ? rawTenant : readTenantCookie(request);
-  if (!tenantId || !isUuid(tenantId)) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const reservationId = body.reservation_id ?? body.reservationId ?? body.id;
   if (!isUuid(reservationId)) return badRequest('reservation_id must be a valid UUID.');
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
   const action = String(body.action ?? 'complete').trim().toLowerCase();
 
   if (action === 'cancel') {
-    const { data, error } = await supabase.rpc('fn_store_cancel_reservation', {
+    const { data, error } = await supabaseAdmin.rpc('fn_store_cancel_reservation', {
       p_tenant_id: tenantId,
       p_reservation_id: reservationId,
     });
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
     .trim()
     .slice(0, MAX_METHOD);
 
-  const { data, error } = await supabase.rpc('fn_store_complete_pickup', {
+  const { data, error } = await supabaseAdmin.rpc('fn_store_complete_pickup', {
     p_tenant_id: tenantId,
     p_reservation_id: reservationId,
     p_payment_method: paymentMethod || null,

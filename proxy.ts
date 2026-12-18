@@ -1,78 +1,138 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth-session';
 
-/**
- * Edge guard for the logout loop (Phase 12).
- *
- * NAMING — this file is `proxy.ts`, not `middleware.ts`.
- * ----------------------------------------------------
- * Next.js 16 renamed the `middleware` convention to `proxy`; `middleware` is
- * deprecated and emits a build warning. See
- * node_modules/next/dist/docs/01-app/01-getting-started/16-proxy.md — "Starting
- * with Next.js 16, Middleware is now called Proxy." Only one proxy file is
- * supported per project, so proxy logic lives here and is imported from modules
- * if it ever needs splitting.
- *
- * WHAT IT ACTUALLY DOES
- * ---------------------
- * It is deliberately NOT an auth system. The app authenticates staff against
- * gym_users via /api/auth/login and keeps the session in localStorage, so the
- * server has no token to validate on a page request — a proxy that tried to
- * authorise here would either be a no-op or a false sense of security. The Next
- * docs say the same: proxy is for optimistic checks, not full session management.
- *
- * So it does the one thing that genuinely must happen server-side:
- *
- *   /login?logged_out=true  ->  a session-recovery SUPPRESSOR.
- *
- * While that flag is present the login page must not attempt to restore a
- * session. Previously the client cleared storage but supabase-js re-read the
- * token it had already written, auto-refreshed it, and pushed the user back into
- * /admin one or two seconds after they logged out.
- *
- * The flag is added as a cookie rather than read from the query string, because
- * the browser then sends it on the subsequent navigations of the same tab. That
- * is what makes the suppression survive the /login render -> redirect sequence
- * instead of only applying to the very first request.
- */
-export function proxy(request: NextRequest) {
-  const { pathname, searchParams } = request.nextUrl;
-  const loggedOut = searchParams.get('logged_out') === 'true';
+const STAFF_ROLES = new Set(['owner', 'receptionist', 'super_admin']);
+const OWNER_OR_ADMIN_ROLES = new Set(['owner', 'super_admin']);
+const MEMBER_PORTAL_ROLES = new Set(['member', 'owner', 'receptionist', 'super_admin']);
 
-  const isLogin = pathname === '/login';
-  const isAuthRoute =
-    pathname.startsWith('/api/auth/') || pathname.startsWith('/api/hardware/');
+const PROTECTED_STAFF_PAGES = [
+  '/admin',
+  '/analytics',
+  '/hardware',
+  '/leads',
+  '/plans',
+  '/store',
+  '/trainers',
+  '/scan',
+  '/attendance',
+];
 
-  // Strip the flag from anything that is not the login screen, so a stale
-  // `?logged_out=true` cannot sit in the address bar and quietly suppress a
-  // future, legitimate sign-in.
-  if (!isLogin && loggedOut) {
-    const cleaned = request.nextUrl.clone();
-    cleaned.searchParams.delete('logged_out');
-    return NextResponse.redirect(cleaned);
+const PROTECTED_MEMBER_PAGES = ['/member', '/invoice'];
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+function jsonUnauthorized(message = 'Authentication required.'): NextResponse {
+  return NextResponse.json({ ok: false, error: message }, { status: 401 });
+}
+
+function jsonForbidden(message = 'Forbidden: insufficient permissions.'): NextResponse {
+  return NextResponse.json({ ok: false, error: message }, { status: 403 });
+}
+
+function redirectToLogin(request: NextRequest): NextResponse {
+  const loginUrl = new URL('/login', request.url);
+  loginUrl.searchParams.set('next', request.nextUrl.pathname);
+  return NextResponse.redirect(loginUrl);
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // Strip any client-spoofed identity headers before downstream handling.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete('x-vyroniq-user-id');
+  requestHeaders.delete('x-vyroniq-role');
+  requestHeaders.delete('x-vyroniq-tenant-id');
+
+  const rawCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const session = await verifySessionToken(rawCookie);
+
+  // 1. Super-admin login endpoint is public (authenticates via SUPER_ADMIN_PASSWORD).
+  if (pathname === '/api/super-admin/auth') {
+    return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
-  if (!isLogin && !isAuthRoute) {
-    return NextResponse.next();
+  // 2. Super-admin API routes: strictly require super_admin role.
+  if (matchesPrefix(pathname, '/api/super-admin')) {
+    if (!session) return jsonUnauthorized();
+    if (session.role !== 'super_admin') return jsonForbidden('Super admin access required.');
   }
 
-  const response = NextResponse.next();
-
-  if (isLogin && loggedOut) {
-    // Short-lived on purpose: this suppresses the recovery attempt for the
-    // redirect that follows, and nothing beyond it. A permanent cookie would
-    // break signing back in on the same device.
-    response.cookies.set('vyroniq_logged_out', '1', {
-      path: '/',
-      maxAge: 30,
-      sameSite: 'lax',
-    });
+  // 3. Admin API routes: require staff (owner, receptionist, or super_admin).
+  if (matchesPrefix(pathname, '/api/admin')) {
+    if (!session) return jsonUnauthorized();
+    if (!STAFF_ROLES.has(session.role)) return jsonForbidden('Staff access required.');
   }
 
-  return response;
+  // 4. Member API routes: require authenticated session; /api/member/delete is owner/super_admin only.
+  if (matchesPrefix(pathname, '/api/member')) {
+    if (!session) return jsonUnauthorized();
+    if (pathname === '/api/member/delete') {
+      if (!OWNER_OR_ADMIN_ROLES.has(session.role)) {
+        return jsonForbidden('Owner access required to delete members.');
+      }
+    } else if (!MEMBER_PORTAL_ROLES.has(session.role)) {
+      return jsonForbidden();
+    }
+  }
+
+  // 5. Protected dashboard pages.
+  // Allow unauthenticated /super-admin so the page renders its fail-closed Auth Gate
+  // Modal (/api/super-admin/auth), while blocking any non-super-admin signed-in user
+  // and keeping all /api/super-admin/* endpoints strictly 401/403.
+  if (matchesPrefix(pathname, '/super-admin')) {
+    if (session && session.role !== 'super_admin') {
+      return NextResponse.redirect(
+        new URL(session.role === 'member' ? '/member/dashboard' : '/admin', request.url)
+      );
+    }
+  }
+
+  if (PROTECTED_STAFF_PAGES.some((prefix) => matchesPrefix(pathname, prefix))) {
+    if (!session) return redirectToLogin(request);
+    if (!STAFF_ROLES.has(session.role)) {
+      return NextResponse.redirect(new URL('/member/dashboard', request.url));
+    }
+  }
+
+  if (PROTECTED_MEMBER_PAGES.some((prefix) => matchesPrefix(pathname, prefix))) {
+    if (!session) return redirectToLogin(request);
+    if (!MEMBER_PORTAL_ROLES.has(session.role)) {
+      return redirectToLogin(request);
+    }
+  }
+
+  if (session) {
+    requestHeaders.set('x-vyroniq-user-id', session.userId);
+    requestHeaders.set('x-vyroniq-role', session.role);
+    if (session.tenantId) {
+      requestHeaders.set('x-vyroniq-tenant-id', session.tenantId);
+    }
+  }
+
+  return NextResponse.next({
+    request: { headers: requestHeaders },
+  });
 }
 
 export const config = {
-  // Only the auth surface. A matcher this broad would run on every static asset
-  // and slow the app for no benefit.
-  matcher: ['/login', '/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: [
+    '/api/admin/:path*',
+    '/api/super-admin/:path*',
+    '/api/member/:path*',
+    '/super-admin/:path*',
+    '/admin/:path*',
+    '/member/:path*',
+    '/analytics/:path*',
+    '/hardware/:path*',
+    '/leads/:path*',
+    '/plans/:path*',
+    '/store/:path*',
+    '/trainers/:path*',
+    '/scan/:path*',
+    '/attendance/:path*',
+  ],
 };

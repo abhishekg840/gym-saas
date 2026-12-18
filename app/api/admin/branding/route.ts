@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { badRequest } from '@/lib/sqlstate';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 export interface TenantBrandingResponse {
   id: string;
@@ -14,12 +13,13 @@ export interface TenantBrandingResponse {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tenantId = searchParams.get('tenant_id') || readTenantCookie(request) || '';
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
 
-  if (!isUuid(tenantId)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
+  const { searchParams } = new URL(request.url);
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     // 1. Fetch tenant row from database

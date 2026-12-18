@@ -1,4 +1,3 @@
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -70,44 +69,50 @@ export async function uploadImage(
   path: string,
   file: File
 ): Promise<{ ok: boolean; url?: string; error?: string }> {
-  const { error } = await supabase.storage.from(bucket).upload(path, file, {
-    upsert: true,
-    cacheControl: '31536000',
-    contentType: file.type,
-  });
+  const formData = new FormData();
+  formData.append('bucket', bucket);
+  formData.append('path', path);
+  formData.append('file', file);
 
-  if (error) return { ok: false, error: friendlyUploadError(error.message) };
-
-  const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-  if (!data?.publicUrl) {
-    return { ok: false, error: 'Uploaded, but the shareable link could not be built.' };
+  try {
+    const res = await fetch('/api/storage/upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: formData,
+    });
+    const json = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+    if (!res.ok || !json.ok || !json.url) {
+      return { ok: false, error: friendlyUploadError(json.error ?? 'Upload failed') };
+    }
+    return { ok: true, url: json.url };
+  } catch {
+    return { ok: false, error: 'Could not upload that photo. Please try again.' };
   }
-  return { ok: true, url: data.publicUrl };
 }
 
 /** Reads the avatar for one identity. Missing row or failed read = null. */
 export async function loadAvatar(userId: string | null | undefined): Promise<string | null> {
   if (!isUuid(userId)) return null;
 
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('avatar_url')
-    .eq('user_id', userId)
-    .maybeSingle();
-
-  if (error) return null;
-  const url = data?.avatar_url;
-  return typeof url === 'string' && url ? url : null;
+  try {
+    const res = await fetch(`/api/member/companion?member_id=${encodeURIComponent(userId)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as { ok?: boolean; avatar_url?: string | null };
+    if (!res.ok || !json.ok) return null;
+    return typeof json.avatar_url === 'string' && json.avatar_url ? json.avatar_url : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Writes the avatar URL for one identity (members.id for members, gym_users.id
- * for staff). Only https links are accepted so a stray value can never smuggle
- * a javascript: URI into an <img src> later.
+ * Writes the avatar URL for one identity via verified server API.
  */
 export async function saveAvatar(
   userId: string,
-  tenantId: string | null,
+  _tenantId: string | null,
   avatarUrl: string
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isUuid(userId)) {
@@ -119,16 +124,22 @@ export async function saveAvatar(
     return { ok: false, error: 'That image link does not look right.' };
   }
 
-  const { error } = await supabase.from('profiles').upsert(
-    {
-      user_id: userId,
-      tenant_id: isUuid(tenantId) ? tenantId : null,
-      avatar_url: value,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id' }
-  );
-
-  if (error) return { ok: false, error: 'Could not save your photo. Please try again.' };
-  return { ok: true };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_avatar',
+        member_id: userId,
+        avatar_url: value,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean };
+    return res.ok && json.ok
+      ? { ok: true }
+      : { ok: false, error: 'Could not save your photo. Please try again.' };
+  } catch {
+    return { ok: false, error: 'Could not save your photo. Please try again.' };
+  }
 }

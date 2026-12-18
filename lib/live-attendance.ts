@@ -1,7 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { useCallback, useEffect, useState } from 'react';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -51,10 +50,6 @@ export type LiveStatus = 'connecting' | 'live' | 'polling' | 'offline';
 const POLL_MS = 10_000;
 const MAX_ROWS = 100;
 
-/** Members are embedded through the FK, so one round trip brings the names. */
-const ATTENDANCE_SELECT =
-  'id, punch_time, method, status, member_id, members(full_name, phone, biometric_id)';
-
 function normalise(row: unknown): AttendanceRecord {
   const item = row as {
     id: string;
@@ -87,19 +82,24 @@ export function useLiveAttendance(tenantId: string | null) {
    * response into a stale list is how boards end up showing rows that are gone.
    */
   const fetchRows = useCallback(async (tenant: string) => {
-    const { data, error } = await supabase
-      .from('attendances')
-      .select(ATTENDANCE_SELECT)
-      .eq('tenant_id', tenant)
-      .order('punch_time', { ascending: false })
-      .limit(MAX_ROWS);
-
-    if (error) {
-      console.error('Attendance fetch failed:', error.message);
+    try {
+      const res = await fetch(`/api/attendance?tenant_id=${encodeURIComponent(tenant)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; rows?: unknown[]; error?: string };
+      if (!res.ok || !json.ok) {
+        console.error('Attendance fetch failed:', json.error ?? res.statusText);
+        setStatus('offline');
+        return false;
+      }
+      setRows((json.rows ?? []).map(normalise));
+      setStatus('live');
+      return true;
+    } catch {
+      setStatus('offline');
       return false;
     }
-    setRows(((data ?? []) as unknown[]).map(normalise));
-    return true;
   }, []);
 
   const start = useCallback(
@@ -113,7 +113,7 @@ export function useLiveAttendance(tenantId: string | null) {
     [fetchRows]
   );
 
-  // ---- Realtime subscription -------------------------------------------------
+  // ---- Initial load ----------------------------------------------------------
   useEffect(() => {
     if (!isUuid(tenantId)) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -127,43 +127,6 @@ export function useLiveAttendance(tenantId: string | null) {
 
     const tenant = tenantId;
     void start(tenant);
-
-    const channel = supabase
-      .channel(`attendance:${tenant}`)
-      .on(
-        // INSERT only: a punch is immutable once written. Listening to UPDATE
-        // as well would repaint the table every time a kiosk heartbeat touched
-        // a row.
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'attendances',
-          filter: `tenant_id=eq.${tenant}`,
-        },
-        (payload: { new: unknown }) => {
-          const incoming = normalise(payload.new);
-          setRows((current) => {
-            // The socket can redeliver on reconnect, and the poll may have
-            // inserted the same row a moment earlier. Keyed on the row id, the
-            // same punch can never appear twice.
-            if (current.some((row) => row.id === incoming.id)) return current;
-            return [incoming, ...current].slice(0, MAX_ROWS);
-          });
-        }
-      )
-      .subscribe((state: string) => {
-        if (state === 'SUBSCRIBED') setStatus('live');
-        else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT' || state === 'CLOSED') {
-          setStatus('polling');
-        }
-      });
-
-    return () => {
-      // removeChannel also drops the listeners, so a remount cannot leave two
-      // sockets pushing into the same state.
-      void supabase.removeChannel(channel);
-    };
   }, [tenantId, start]);
 
   // ---- Background / focus recovery ------------------------------------------
@@ -194,12 +157,11 @@ export function useLiveAttendance(tenantId: string | null) {
 
     const timer = setInterval(() => {
       const hidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
-      // Only poll when the socket is not doing the job.
-      if (hidden || status !== 'live') void fetchRows(tenant);
+      if (!hidden) void fetchRows(tenant);
     }, POLL_MS);
 
     return () => clearInterval(timer);
-  }, [tenantId, status, fetchRows]);
+  }, [tenantId, fetchRows]);
 
   const refresh = useCallback(async () => {
     if (!isUuid(tenantId)) return;

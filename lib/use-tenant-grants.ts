@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { resolveGrants, isLocked, lockReasonLabel, type ResolvedGrants } from '@/lib/entitlements';
-import { isUuid, readSession } from '@/lib/session';
+import { fetchServerSession, isUuid } from '@/lib/session';
 
 /**
  * useTenantGrants — the client half of the entitlement gate.
@@ -45,11 +45,18 @@ export function useTenantGrants(): TenantGrantsState {
   const [loading, setLoading] = useState(true);
   const [nonce, setNonce] = useState(0);
 
-  // The session lives in localStorage, so the tenant id is only readable after
-  // hydration — read it once here and let the fetch effect key off it.
+  // Derive tenant scope from server-verified vyroniq_session cookie.
   useEffect(() => {
-    const session = readSession();
-    setTenantId(isUuid(session?.tenantId) ? (session!.tenantId as string) : null);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      const tId = isUuid(session?.tenantId) ? (session!.tenantId as string) : null;
+      setTenantId(tId);
+      if (!tId) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {

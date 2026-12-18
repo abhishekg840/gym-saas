@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/hardware/enrollment — the owner's "Tap on Terminal" flow (Phase 12).
@@ -22,27 +23,15 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * biometric_fingerprint.
  */
 
-/** Body/query tenant first, cookie second, hard 403 when neither is a UUID. */
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const tenantId = resolveTenant([url.searchParams.get('tenant_id')], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const deviceId = url.searchParams.get('device_id');
 
-  const { data, error } = await supabase.rpc('fn_hardware_enrollment_state', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_enrollment_state', {
     p_tenant_id: tenantId,
     p_device_id: isUuid(deviceId) ? deviceId : null,
   });
@@ -62,13 +51,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const seconds = Number(body.seconds ?? 60);
   const window = Number.isFinite(seconds) ? Math.min(Math.max(seconds, 15), 300) : 60;
@@ -83,7 +68,7 @@ export async function POST(request: Request) {
   // "Online" is the 60-second heartbeat rule fn_hardware_list already uses, so
   // this picks the same device the owner's Hardware tab shows as live.
   if (!deviceId) {
-    const { data: candidates, error: listError } = await supabase.rpc(
+    const { data: candidates, error: listError } = await supabaseAdmin.rpc(
       'fn_hardware_enrollment_state',
       { p_tenant_id: tenantId, p_device_id: null }
     );
@@ -141,7 +126,7 @@ export async function POST(request: Request) {
     deviceId = chosen.id;
   }
 
-  const { data, error } = await supabase.rpc('fn_hardware_begin_enrollment', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_begin_enrollment', {
     p_tenant_id: tenantId,
     p_device_id: deviceId,
     p_seconds: window,
@@ -152,4 +137,24 @@ export async function POST(request: Request) {
   }
 
   return NextResponse.json({ ok: true, device: data });
+}
+
+export async function DELETE(request: Request) {
+  const url = new URL(request.url);
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+
+  const deviceId = url.searchParams.get('device_id');
+  if (!isUuid(deviceId)) return badRequest('device_id must be a valid UUID.');
+
+  const { error } = await supabaseAdmin.rpc('fn_hardware_clear_enrollment_capture', {
+    p_tenant_id: auth.tenantId,
+    p_device_id: deviceId,
+  });
+
+  if (error) {
+    return databaseError(error, 'Could not clear enrollment capture.');
+  }
+
+  return NextResponse.json({ ok: true });
 }

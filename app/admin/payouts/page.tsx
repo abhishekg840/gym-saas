@@ -23,8 +23,7 @@ import {
   Phone,
   Briefcase
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, type GymSession } from '@/lib/session';
 import { waLink } from '@/lib/whatsapp';
 import { useFeatureFlags } from '@/lib/use-feature-flags';
 import FeatureLockedScreen from '@/components/feature-locked-screen';
@@ -115,35 +114,40 @@ export default function AdminPayoutsPage() {
   const [ptSaving, setPtSaving] = useState(false);
 
   useEffect(() => {
-    const s = readSession();
-    if (!s) {
-      router.push('/login');
-      return;
-    }
-    setSession(s);
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
+      if (!s) {
+        router.push('/login');
+        return;
+      }
+      setSession(s);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const loadData = useCallback(async (tenantId: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/payouts?tenant_id=${tenantId}`);
-      const data = await res.json();
+      const [res, memRes] = await Promise.all([
+        fetch(`/api/admin/payouts?tenant_id=${encodeURIComponent(tenantId)}`, {
+          credentials: 'same-origin',
+        }),
+        fetch(`/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}&mode=options`, {
+          credentials: 'same-origin',
+        }),
+      ]);
+      const [data, memData] = await Promise.all([res.json(), memRes.json()]);
       if (data.ok) {
         setTrainers(data.trainers || []);
         setSubscriptions(data.subscriptions || []);
         setLogs(data.logs || []);
       }
 
-      // Fetch members for client assignment
-      const { data: memberList } = await supabase
-        .from('members')
-        .select('id, full_name, phone')
-        .eq('tenant_id', tenantId)
-        .order('full_name', { ascending: true })
-        .limit(200);
-
-      if (memberList) {
-        setMembers(memberList);
+      if (memData.ok && Array.isArray(memData.members)) {
+        setMembers(memData.members as MemberOption[]);
       }
     } catch (err) {
       console.error('Failed to load payouts data:', err);

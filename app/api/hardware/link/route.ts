@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/hardware/link — bind a tapped or typed credential to a member (Phase 12).
@@ -29,30 +30,18 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * desk cannot silently steal their identity.
  */
 
-/** Body/query tenant first, cookie second, hard 403 when neither is a UUID. */
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const tenantId = resolveTenant([url.searchParams.get('tenant_id')], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const memberId = url.searchParams.get('member_id');
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
 
   // Read the raw columns rather than fn_member_hardware_identity, which returns
   // the card MASKED. The desk needs the full serial to edit or clear it.
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('members')
     .select('rfid_card, biometric_id')
     .eq('id', memberId)
@@ -75,13 +64,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const memberId = body.member_id ?? body.memberId;
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
@@ -115,7 +100,7 @@ export async function POST(request: Request) {
   // Merge with what the member has NOW, so a credential the caller did not
   // send is preserved rather than overwritten with null. (See the header
   // comment: the RPC writes whatever it is handed, unconditionally.)
-  const { data: currentRow, error: readError } = await supabase
+  const { data: currentRow, error: readError } = await supabaseAdmin
     .from('members')
     .select('rfid_card, biometric_id')
     .eq('id', memberId)
@@ -130,7 +115,7 @@ export async function POST(request: Request) {
   const mergedRfid = clearRfid ? null : rfidUid || current.rfid_card || null;
   const mergedBio = clearBio ? null : (biometricId ?? current.biometric_id);
 
-  const { data, error } = await supabase.rpc('fn_member_link_hardware', {
+  const { data, error } = await supabaseAdmin.rpc('fn_member_link_hardware', {
     p_member_id: memberId,
     p_tenant_id: tenantId,
     p_rfid_uid: mergedRfid,

@@ -1,4 +1,3 @@
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -50,18 +49,20 @@ export interface MemberBadge {
   awarded_at: string;
 }
 
-function errorText(error: { message?: string } | null): string {
-  return error?.message ?? 'The gym server did not answer.';
-}
-
 /** Every badge the member holds, newest first. */
 export async function loadBadges(memberId: string): Promise<MemberBadge[]> {
   if (!isUuid(memberId)) return [];
-  const { data, error } = await supabase.rpc('fn_member_badges', {
-    p_member_id: memberId,
-  });
-  if (error || !Array.isArray(data)) return [];
-  return (data as MemberBadge[]).filter((row) => row && typeof row.badge_key === 'string');
+  try {
+    const res = await fetch(
+      `/api/member/gamification?type=badges&member_id=${encodeURIComponent(memberId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as { ok?: boolean; data?: unknown };
+    if (!res.ok || !json.ok || !Array.isArray(json.data)) return [];
+    return (json.data as MemberBadge[]).filter((row) => row && typeof row.badge_key === 'string');
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -128,21 +129,27 @@ export interface StoredStreak {
 
 export async function loadStreak(memberId: string): Promise<StoredStreak | null> {
   if (!isUuid(memberId)) return null;
-  const { data, error } = await supabase.rpc('fn_member_streak', {
-    p_member_id: memberId,
-  });
-  if (error) return null;
-  const row = (data ?? {}) as Record<string, unknown>;
-  const num = (value: unknown, fallback = 0) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  return {
-    count: num(row.streak_count),
-    best: num(row.streak_best),
-    checkedInToday: Boolean(row.checked_in_today),
-    lastVisit: typeof row.last_visit === 'string' ? row.last_visit : null,
-    lastCheckinDate: typeof row.last_checkin_date === 'string' ? row.last_checkin_date : null,
-    visitDays: num(row.visit_days),
-  };
+  try {
+    const res = await fetch(
+      `/api/member/gamification?type=streak&member_id=${encodeURIComponent(memberId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as { ok?: boolean; data?: unknown };
+    if (!res.ok || !json.ok) return null;
+    const row = (json.data ?? {}) as Record<string, unknown>;
+    const num = (value: unknown, fallback = 0) =>
+      typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+    return {
+      count: num(row.streak_count),
+      best: num(row.streak_best),
+      checkedInToday: Boolean(row.checked_in_today),
+      lastVisit: typeof row.last_visit === 'string' ? row.last_visit : null,
+      lastCheckinDate: typeof row.last_checkin_date === 'string' ? row.last_checkin_date : null,
+      visitDays: num(row.visit_days),
+    };
+  } catch {
+    return null;
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -168,19 +175,25 @@ export interface MemberStats {
 
 export async function loadMemberStats(memberId: string): Promise<MemberStats | null> {
   if (!isUuid(memberId)) return null;
-  const { data, error } = await supabase.rpc('fn_member_stats', {
-    p_member_id: memberId,
-  });
-  if (error) return null;
-  const row = (data ?? {}) as Record<string, unknown>;
-  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
-  return {
-    volume_7d: num(row.volume_7d),
-    volume_30d: num(row.volume_30d),
-    month_volume: num(row.month_volume),
-    sessions_this_month: num(row.sessions_this_month),
-    prs: Array.isArray(row.prs) ? (row.prs as ExercisePr[]) : [],
-  };
+  try {
+    const res = await fetch(
+      `/api/member/gamification?type=stats&member_id=${encodeURIComponent(memberId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as { ok?: boolean; data?: unknown };
+    if (!res.ok || !json.ok) return null;
+    const row = (json.data ?? {}) as Record<string, unknown>;
+    const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+    return {
+      volume_7d: num(row.volume_7d),
+      volume_30d: num(row.volume_30d),
+      month_volume: num(row.month_volume),
+      sessions_this_month: num(row.sessions_this_month),
+      prs: Array.isArray(row.prs) ? (row.prs as ExercisePr[]) : [],
+    };
+  } catch {
+    return null;
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -213,14 +226,27 @@ export async function loadLeaderboard(input: {
   if (!isUuid(input.tenantId)) {
     return { ok: false, rows: [], error: 'No gym is linked to this session.' };
   }
-  const { data, error } = await supabase.rpc('fn_monthly_leaderboard', {
-    p_tenant_id: input.tenantId,
-    p_mode: input.mode,
-    p_limit: input.limit ?? 10,
-    p_viewer_id: isUuid(input.viewerId) ? input.viewerId : null,
-  });
-  if (error) return { ok: false, rows: [], error: errorText(error) };
-  return { ok: true, rows: Array.isArray(data) ? (data as LeaderboardRow[]) : [] };
+  try {
+    const params = new URLSearchParams({
+      type: 'leaderboard',
+      tenant_id: input.tenantId,
+      mode: input.mode,
+      limit: String(input.limit ?? 10),
+    });
+    if (isUuid(input.viewerId)) params.set('viewer_id', input.viewerId);
+
+    const res = await fetch(`/api/member/gamification?${params.toString()}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as { ok?: boolean; rows?: LeaderboardRow[]; error?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, rows: [], error: json.error ?? 'Could not load leaderboard.' };
+    }
+    return { ok: true, rows: Array.isArray(json.rows) ? json.rows : [] };
+  } catch {
+    return { ok: false, rows: [], error: 'The gym server did not answer.' };
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -263,12 +289,29 @@ export async function loadChallenges(input: {
   if (!isUuid(input.tenantId)) {
     return { ok: false, challenges: [], error: 'No gym is linked to this session.' };
   }
-  const { data, error } = await supabase.rpc('fn_challenge_list', {
-    p_tenant_id: input.tenantId,
-    p_member_id: isUuid(input.memberId) ? input.memberId : null,
-  });
-  if (error) return { ok: false, challenges: [], error: errorText(error) };
-  return { ok: true, challenges: Array.isArray(data) ? (data as Challenge[]) : [] };
+  try {
+    const params = new URLSearchParams({
+      type: 'challenges',
+      tenant_id: input.tenantId,
+    });
+    if (isUuid(input.memberId)) params.set('member_id', input.memberId);
+
+    const res = await fetch(`/api/member/gamification?${params.toString()}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      challenges?: Challenge[];
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return { ok: false, challenges: [], error: json.error ?? 'Could not load challenges.' };
+    }
+    return { ok: true, challenges: Array.isArray(json.challenges) ? json.challenges : [] };
+  } catch {
+    return { ok: false, challenges: [], error: 'The gym server did not answer.' };
+  }
 }
 
 export async function joinChallenge(input: {
@@ -278,25 +321,52 @@ export async function joinChallenge(input: {
   if (!isUuid(input.challengeId) || !isUuid(input.memberId)) {
     return { ok: false, error: 'That challenge could not be opened.' };
   }
-  const { data, error } = await supabase.rpc('fn_challenge_join', {
-    p_challenge_id: input.challengeId,
-    p_member_id: input.memberId,
-  });
-  if (error) return { ok: false, error: errorText(error) };
-  const row = (data ?? {}) as Record<string, unknown>;
-  return { ok: true, alreadyJoined: Boolean(row.already_joined) };
+  try {
+    const res = await fetch('/api/member/gamification', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'join_challenge',
+        challenge_id: input.challengeId,
+        member_id: input.memberId,
+      }),
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      alreadyJoined?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error ?? 'Could not join challenge.' };
+    }
+    return { ok: true, alreadyJoined: Boolean(json.alreadyJoined) };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 
 export async function loadChallengeBoard(
   challengeId: string
 ): Promise<{ ok: boolean; board: ChallengeBoardRow[]; error?: string }> {
   if (!isUuid(challengeId)) return { ok: false, board: [], error: 'Unknown challenge.' };
-  const { data, error } = await supabase.rpc('fn_challenge_board', {
-    p_challenge_id: challengeId,
-  });
-  if (error) return { ok: false, board: [], error: errorText(error) };
-  const row = (data ?? {}) as Record<string, unknown>;
-  return { ok: true, board: Array.isArray(row.board) ? (row.board as ChallengeBoardRow[]) : [] };
+  try {
+    const res = await fetch(
+      `/api/member/gamification?type=challenge_board&challenge_id=${encodeURIComponent(challengeId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as {
+      ok?: boolean;
+      board?: ChallengeBoardRow[];
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return { ok: false, board: [], error: json.error ?? 'Could not load board.' };
+    }
+    return { ok: true, board: Array.isArray(json.board) ? json.board : [] };
+  } catch {
+    return { ok: false, board: [], error: 'The gym server did not answer.' };
+  }
 }
 
 // -----------------------------------------------------------------------------

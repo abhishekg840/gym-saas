@@ -30,8 +30,7 @@ import {
   X,
   ChevronDown,
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, type GymSession } from '@/lib/session';
 import { useTenantBranding } from '@/lib/use-tenant-branding';
 import { waLink } from '@/lib/whatsapp';
 
@@ -166,8 +165,9 @@ export default function AdminPaymentsPage() {
 
   // ---- Session & role ----
   useEffect(() => {
-    try {
-      const s = readSession();
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
       if (!s) {
         router.push('/login');
         return;
@@ -178,9 +178,10 @@ export default function AdminPaymentsPage() {
       }
       setSession(s);
       setCurrentRole(s.role === 'super_admin' || s.role === 'owner' ? 'owner' : 'reception');
-    } catch {
-      // Fallback
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const tenantId = session?.tenantId ?? null;
@@ -193,13 +194,20 @@ export default function AdminPaymentsPage() {
     }
     setLoading(true);
     try {
-      // Check tenant suspension and logo
-      const { data: tenantRow } = await supabase
-        .from('tenants')
-        .select('subscription_status, logo_url')
-        .eq('id', tenantId)
-        .maybeSingle();
+      const [memRes, invRes] = await Promise.all([
+        fetch(`/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}&include=tenant`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+        fetch(`/api/invoices?tenant_id=${encodeURIComponent(tenantId)}&limit=200`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+      ]);
 
+      const [memJson, invJson] = await Promise.all([memRes.json(), invRes.json()]);
+
+      const tenantRow = memJson.tenant as { subscription_status?: string; logo_url?: string } | null;
       if (tenantRow?.subscription_status === 'suspended') {
         router.replace('/admin');
         return;
@@ -212,15 +220,7 @@ export default function AdminPaymentsPage() {
       const nowStr = now.toISOString().split('T')[0];
       const sevenDaysLater = new Date(now.getTime() + 7 * 86400000).toISOString().split('T')[0];
 
-      const { data: members, error: mErr } = await supabase
-        .from('members')
-        .select('*')
-        .eq('tenant_id', tenantId)
-        .order('full_name', { ascending: true });
-
-      if (mErr) console.error('Error fetching members:', mErr);
-
-      const all = ((members ?? []) as MemberRow[]).filter((m) => m && m.id);
+      const all = (((memJson.members ?? []) as MemberRow[])).filter((m) => m && m.id);
       setAllMembers(all);
 
       const overdue = all.filter((m) => {
@@ -255,15 +255,7 @@ export default function AdminPaymentsPage() {
       });
       setFrozenMembers(frozen);
 
-      const { data: invoices, error: invErr } = await supabase
-        .from('invoices')
-        .select('*')
-        .eq('tenant_id', tenantId)
-        .order('issued_at', { ascending: false })
-        .limit(200);
-
-      if (invErr) console.error('Error fetching invoices:', invErr);
-      setLedgerInvoices(((invoices ?? []) as InvoiceRow[]).filter((i) => i && i.id));
+      setLedgerInvoices((((invJson.invoices ?? []) as InvoiceRow[])).filter((i) => i && i.id));
     } catch (err) {
       console.error('loadTabData unexpected error:', err);
     } finally {

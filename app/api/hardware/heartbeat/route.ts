@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 import {
   isDeviceStatus,
   isDeviceType,
@@ -55,7 +56,13 @@ export async function POST(request: Request) {
 
   const deviceId = body.deviceId ?? body.device_id;
   const bodyTenant = body.tenant_id ?? body.tenantId;
-  const cookieTenant = readTenantCookie(request);
+
+  let sessionTenant: string | null = null;
+  if (!apiKey) {
+    const auth = await authorizeTenant(request, [bodyTenant]);
+    if (!auth.ok) return auth.response;
+    sessionTenant = auth.tenantId;
+  }
 
   let status: HardwareDeviceStatus = 'online';
   const rawStatus = body.status;
@@ -88,16 +95,10 @@ export async function POST(request: Request) {
     return badRequest('heartbeat needs an apiKey, a deviceId, or a tenant_id.');
   }
 
-  // Tenant-addressed ping (the /scan kiosk): require the session cookie to agree
-  // with the claimed tenant, and never let it reach past its own gym.
-  if (!apiKey && !hasDeviceId && hasBodyTenant && cookieTenant !== bodyTenant) {
-    return badRequest('That tenant does not match this browser session.', 403);
-  }
-
-  const { data, error } = await supabase.rpc('fn_hardware_heartbeat', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_heartbeat', {
     p_api_key: apiKey || null,
     p_device_id: hasDeviceId ? (deviceId as string) : null,
-    p_tenant_id: hasBodyTenant ? (bodyTenant as string) : cookieTenant,
+    p_tenant_id: apiKey ? (hasBodyTenant ? (bodyTenant as string) : null) : sessionTenant,
     p_device_type: deviceType,
     p_status: status,
     p_firmware_version: firmwareVersion,

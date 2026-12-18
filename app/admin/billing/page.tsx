@@ -13,8 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import PageHeader from '@/components/page-header';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readSession, daysUntil } from '@/lib/session';
+import { fetchServerSession, isUuid, daysUntil } from '@/lib/session';
 import { openCashfreeCheckout, type CashfreeMode } from '@/lib/cashfree';
 
 /**
@@ -87,31 +86,49 @@ export default function OwnerBillingPage() {
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
 
   useEffect(() => {
-    const session = readSession();
-    if (!session) {
-      router.push('/login');
-      return;
-    }
-    if (session.role === 'member') {
-      router.replace('/member/dashboard');
-      return;
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTenantId(isUuid(session.tenantId) ? session.tenantId : null);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      if (!session) {
+        router.push('/login');
+        return;
+      }
+      if (session.role === 'member') {
+        router.replace('/member/dashboard');
+        return;
+      }
+      setTenantId(isUuid(session.tenantId) ? session.tenantId : null);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const load = useCallback(async (tenant: string) => {
-    const { data, error } = await supabase.rpc('fn_platform_billing_status', {
-      p_tenant_id: tenant,
-    });
-    if (error) {
-      setNotice({ message: 'Could not load your subscription. Has migration 0022 been run?', kind: 'bad' });
+    try {
+      const res = await fetch(
+        `/api/admin/billing/status?tenant_id=${encodeURIComponent(tenant)}`,
+        { credentials: 'same-origin', cache: 'no-store' }
+      );
+      const json = (await res.json()) as {
+        ok?: boolean;
+        billing?: BillingStatus;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.billing) {
+        setNotice({
+          message: json.error ?? 'Could not load your subscription.',
+          kind: 'bad',
+        });
+        setLoading(false);
+        return;
+      }
+      setStatus(json.billing);
+    } catch {
+      setNotice({ message: 'Could not load your subscription.', kind: 'bad' });
+    } finally {
       setLoading(false);
-      return;
     }
-    const payload = (data ?? {}) as BillingStatus;
-    setStatus(payload);
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -133,7 +150,7 @@ export default function OwnerBillingPage() {
       setBusyPlan(planId);
       setNotice(null);
       try {
-        const res = await fetch('/api/super-admin/billing/create-order', {
+        const res = await fetch('/api/admin/billing/create-order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',

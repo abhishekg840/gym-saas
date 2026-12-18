@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import { verifyPassToken, type PassTokenClaims } from '@/lib/passtoken-server';
 import { isPassWindowCurrent } from '@/lib/passtoken';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * POST /api/attendance/scan
@@ -32,7 +33,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
-  let tenantId = String(payload.tenant_id ?? '') || readTenantCookie(request);
+  const auth = await authorizeTenant(request, [payload.tenant_id, payload.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
   let memberId = String(payload.member_id ?? '');
   const rawToken = String(payload.token ?? payload.qr ?? '');
   const mode = String(payload.mode ?? 'auto').toLowerCase(); // 'auto' | 'in' | 'out'
@@ -88,8 +91,11 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!tenantId || !isUuid(tenantId)) {
-    tenantId = member.tenant_id;
+  if (member.tenant_id !== tenantId) {
+    return NextResponse.json(
+      { ok: false, allowed: false, reason: 'Forbidden: member does not belong to your gym.' },
+      { status: 403 }
+    );
   }
 
   // 3. Verify Membership validity

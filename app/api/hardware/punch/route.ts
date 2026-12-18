@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 
 /**
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
     return badRequest('Send biometricId (number) or rfidCard (string).');
   }
 
-  const { data, error } = await supabase.rpc('fn_hardware_punch', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_punch', {
     p_api_key: apiKey,
     p_biometric_id: biometricId,
     p_rfid_card: rfidCard,

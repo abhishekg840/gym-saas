@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/admin/payments/status — handle membership lifecycle actions.
@@ -18,23 +19,19 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * Tenant scope is enforced on every write.
  */
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
   const memberId = String(payload.member_id ?? '');
   const action = String(payload.action ?? '');
-  const tenantId =
-    String(payload.tenant_id ?? payload.tenantId ?? '') ||
-    readTenantCookie(request);
+  const scope = assertTenantScope(auth.session, payload.tenant_id ?? payload.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
   const days = Number(payload.days) || 0;
-
-  if (!tenantId || !isUuid(tenantId)) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
 
   if (!memberId || !isUuid(memberId)) {
     return badRequest('member_id is required.');

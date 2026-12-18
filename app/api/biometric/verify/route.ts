@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { sendWhatsAppNotification } from '@/lib/whatsapp';
 import { isUuid } from '@/lib/session';
 import { databaseError, readJsonBody } from '@/lib/sqlstate';
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     }
 
     // 1. Turn the key into "which device, which gym" inside Postgres.
-    const { data: authorize, error: authError } = await supabase.rpc('fn_hardware_authorize', {
+    const { data: authorize, error: authError } = await supabaseAdmin.rpc('fn_hardware_authorize', {
       p_api_key: deviceKey,
     });
     if (authError) return databaseError(authError, 'The gate refused this request.');
@@ -99,7 +99,7 @@ export async function POST(req: Request) {
 
     // 2. One transaction: member lookup scoped to the device's gym, freeze and
     //    expiry rules, and the attendances row — all carrying device context.
-    const { data, error } = await supabase.rpc('fn_hardware_punch', {
+    const { data, error } = await supabaseAdmin.rpc('fn_hardware_punch', {
       p_api_key: deviceKey,
       p_biometric_id: biometricId,
       p_rfid_card: null,

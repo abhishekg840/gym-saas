@@ -1,11 +1,9 @@
-import { supabase } from '@/lib/supabase';
-
 /**
- * Single source of truth for the logged-in gym operator and, most importantly,
- * for the tenant (gym) they are allowed to touch.
+ * Client display cache + server session hydration.
  *
- * Every data-layer call in this app MUST take its tenant id from here instead
- * of trusting a value that came back from a form or a URL.
+ * Security boundary: authorization NEVER relies on localStorage or
+ * `forgeos_tenant`. All authorization lives in the HttpOnly `vyroniq_session`
+ * cookie verified on the server (`/api/auth/session` and route handlers).
  */
 
 export const SESSION_KEY = 'gym_session';
@@ -80,11 +78,10 @@ export function readSession(): GymSession | null {
   }
 }
 
-/** Persists the session and mirrors the tenant id into a readable cookie. */
+/** Mirrors the session into localStorage for non-sensitive UI display only. */
 export function writeSession(session: GymSession): void {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  setTenantCookie(session.tenantId ?? null);
 }
 
 export function clearSession(): void {
@@ -93,12 +90,10 @@ export function clearSession(): void {
   setTenantCookie(null);
 }
 
-export function setTenantCookie(tenantId: string | null): void {
+/** Legacy helper kept only to expire any leftover `forgeos_tenant` cookie. */
+export function setTenantCookie(_tenantId: string | null): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const value = tenantId && isUuid(tenantId) ? tenantId : '';
-  document.cookie = `${TENANT_COOKIE}=${value}; path=/; max-age=${
-    value ? 60 * 60 * 24 * 30 : 0
-  }; samesite=lax`;
+  document.cookie = `${TENANT_COOKIE}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; samesite=lax`;
 }
 
 /** Reads the tenant id cookie from inside a route handler. */
@@ -117,11 +112,34 @@ export function readTenantCookie(request: Request): string | null {
 }
 
 /**
- * Resolves the tenant's display identity (gym name + contact number).
- *
- * Older stored sessions only carry tenantId, so the gym name is fetched once
- * and written back. This is what powers the "{tenantName} Command Center"
- * header and the printed invoice letterhead.
+ * Fetches the authoritative session from the HttpOnly `vyroniq_session` cookie
+ * via `GET /api/auth/session` and synchronises the UI display cache.
+ */
+export async function fetchServerSession(): Promise<GymSession | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/auth/session', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      authenticated?: boolean;
+      session?: GymSession | null;
+    };
+    if (!json.authenticated || !json.session) {
+      return null;
+    }
+    writeSession(json.session);
+    return json.session;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the tenant's display identity (gym name + contact number) from the
+ * server-verified session endpoint.
  */
 export async function resolveTenantIdentity(
   session: GymSession
@@ -132,23 +150,15 @@ export async function resolveTenantIdentity(
 
   if (session.tenantName && session.tenantPhone) return session;
 
-  const { data, error } = await supabase
-    .from('tenants')
-    .select('id, name, phone, slug')
-    .eq('id', session.tenantId)
-    .maybeSingle();
+  const verified = await fetchServerSession();
+  if (!verified) return session;
 
-  if (error || !data) return session;
-
-  const hydrated: GymSession = {
+  return {
     ...session,
-    tenantId: data.id as string,
-    tenantName: (data.name as string) ?? session.tenantName ?? null,
-    tenantPhone: (data.phone as string) ?? session.tenantPhone ?? null,
+    tenantId: verified.tenantId ?? session.tenantId,
+    tenantName: verified.tenantName ?? session.tenantName ?? null,
+    tenantPhone: verified.tenantPhone ?? session.tenantPhone ?? null,
   };
-
-  writeSession(hydrated);
-  return hydrated;
 }
 
 /** Strips everything but digits and keeps the trailing 10 (India local format). */

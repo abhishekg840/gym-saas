@@ -12,7 +12,7 @@
  * server-only `deny()` rejector lives in lib/entitlements-server.ts.
  */
 
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 export type FeatureFlag =
@@ -53,15 +53,32 @@ export async function resolveGrants(tenantId: string): Promise<ResolvedGrants> {
     throw new Error('resolveGrants: tenant_id must be a valid UUID.');
   }
 
-  const { data, error } = await supabase.rpc('fn_resolve_entitlements', {
-    p_tenant_id: tenantId,
-  });
+  let row: Record<string, unknown> = {};
 
-  if (error) {
-    throw new Error(`resolveGrants: ${error.message}`);
+  if (typeof window === 'undefined') {
+    const { data, error } = await supabaseAdmin.rpc('fn_resolve_entitlements', {
+      p_tenant_id: tenantId,
+    });
+    if (error) {
+      throw new Error(`resolveGrants: ${error.message}`);
+    }
+    row = (data ?? {}) as Record<string, unknown>;
+  } else {
+    const res = await fetch(`/api/entitlements?tenant_id=${encodeURIComponent(tenantId)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const json = (await res.json()) as {
+      ok?: boolean;
+      grants?: Record<string, unknown>;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(`resolveGrants: ${json.error ?? 'Failed to resolve entitlements'}`);
+    }
+    row = json.grants ?? {};
   }
 
-  const row = (data ?? {}) as Record<string, unknown>;
   const flags = (row.flags as Record<string, unknown>) ?? {};
 
   return {

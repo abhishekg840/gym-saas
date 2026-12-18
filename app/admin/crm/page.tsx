@@ -25,8 +25,7 @@ import {
   MoreVertical,
   ChevronRight
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, type GymSession } from '@/lib/session';
 import { waLink } from '@/lib/whatsapp';
 import { useFeatureFlags } from '@/lib/use-feature-flags';
 import FeatureLockedScreen from '@/components/feature-locked-screen';
@@ -76,12 +75,18 @@ export default function AdminCrmPage() {
   const [saveBusy, setSaveBusy] = useState(false);
 
   useEffect(() => {
-    const s = readSession();
-    if (!s) {
-      router.push('/login');
-      return;
-    }
-    setSession(s);
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
+      if (!s) {
+        router.push('/login');
+        return;
+      }
+      setSession(s);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const tenantId = session?.tenantId;
@@ -90,14 +95,15 @@ export default function AdminCrmPage() {
     if (!tenantId) return;
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('leads')
-        .select('*')
-        .eq('tenant_id', tenantId)
-        .order('created_at', { ascending: false });
-
-      if (error) console.error('Error fetching leads:', error);
-      setLeads((data ?? []) as Lead[]);
+      const res = await fetch(`/api/leads?tenant_id=${encodeURIComponent(tenantId)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; leads?: Lead[]; error?: string };
+      if (!res.ok || !json.ok) {
+        console.error('Error fetching leads:', json.error ?? res.statusText);
+      }
+      setLeads(json.leads ?? []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -127,18 +133,23 @@ export default function AdminCrmPage() {
     setSaveBusy(true);
 
     try {
-      const { error } = await supabase.from('leads').insert({
-        tenant_id: tenantId,
-        full_name: newName,
-        phone: newPhone,
-        email: newEmail || null,
-        source: newSource,
-        status: newStatus,
-        trial_date: newTrialDate || null,
-        notes: newNotes || null,
+      const res = await fetch('/api/leads', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          full_name: newName,
+          phone: newPhone,
+          email: newEmail || null,
+          source: newSource,
+          status: newStatus,
+          trial_date: newTrialDate || null,
+          notes: newNotes || null,
+        }),
       });
-
-      if (error) throw error;
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? 'Failed to save lead.');
 
       setShowAddModal(false);
       setNewName('');
@@ -157,7 +168,18 @@ export default function AdminCrmPage() {
   // Update Status
   const handleUpdateStatus = async (leadId: string, status: Lead['status']) => {
     try {
-      await supabase.from('leads').update({ status }).eq('id', leadId);
+      const res = await fetch('/api/leads', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          lead_id: leadId,
+          status,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? 'Failed to update stage.');
       setLeads((prev) =>
         prev.map((l) => (l.id === leadId ? { ...l, status } : l))
       );
@@ -170,7 +192,17 @@ export default function AdminCrmPage() {
   const handleDeleteLead = async (leadId: string) => {
     if (!confirm('Delete this inquiry record?')) return;
     try {
-      await supabase.from('leads').delete().eq('id', leadId);
+      const res = await fetch('/api/leads', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          lead_id: leadId,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? 'Failed to delete lead.');
       setLeads((prev) => prev.filter((l) => l.id !== leadId));
     } catch {
       alert('Failed to delete lead.');

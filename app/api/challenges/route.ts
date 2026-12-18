@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/challenges — gym challenges for the owner console (Module 7.4).
@@ -19,13 +20,6 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 const MISSING_TENANT =
   'Missing or malformed tenant_id. Sign in again to refresh your gym scope.';
 
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 /** YYYY-MM-DD that is also a real calendar day (2026-13-45 is not). */
 function parseDate(raw: unknown): { value: string | null; invalid: boolean } {
   if (raw === null || raw === undefined || raw === '') return { value: null, invalid: false };
@@ -41,10 +35,11 @@ function parseDate(raw: unknown): { value: string | null; invalid: boolean } {
 }
 
 export async function GET(request: Request) {
-  const tenantId = resolveTenant([new URL(request.url).searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase.rpc('fn_challenge_list', {
+  const { data, error } = await supabaseAdmin.rpc('fn_challenge_list', {
     p_tenant_id: tenantId,
     p_member_id: null,
   });
@@ -58,8 +53,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const title = String(body.title ?? '').trim().slice(0, 120);
   if (title.length < 3) return badRequest('title must be at least 3 characters.');
@@ -84,7 +80,7 @@ export async function POST(request: Request) {
     return badRequest('target_value must be a positive number (check-ins, or kg to lose).');
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('gym_challenges')
     .insert({
       tenant_id: tenantId,
@@ -108,13 +104,14 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const challengeId = body.challenge_id ?? body.challengeId;
   if (!isUuid(challengeId)) return badRequest('challenge_id must be a valid UUID.');
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('gym_challenges')
     .delete()
     .eq('id', challengeId)

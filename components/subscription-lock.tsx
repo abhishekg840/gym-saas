@@ -12,7 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { resolveGrants, isLocked } from '@/lib/entitlements';
-import { isUuid, readSession } from '@/lib/session';
+import { fetchServerSession, isUuid } from '@/lib/session';
 import { hardSignOut } from '@/lib/logout';
 
 /**
@@ -51,13 +51,19 @@ export default function SubscriptionLock({ reason }: { reason?: string }) {
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    const session = readSession();
-    setGymName(session?.tenantName ?? null);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      setGymName(session?.tenantName ?? null);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function recheck() {
     setCheck('checking');
-    const session = readSession();
+    const session = await fetchServerSession();
     const tenantId = session?.tenantId ?? null;
     if (!tenantId || !isUuid(tenantId)) {
       setCheck('still');

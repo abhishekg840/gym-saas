@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, databaseError, readDeviceBody } from '@/lib/sqlstate';
 
 /**
@@ -166,7 +166,7 @@ export async function POST(request: Request) {
   //
   // Only tried when a card was actually sent: a fingerprint has nothing to enroll.
   if (rfidCredential !== null) {
-    const { data: captured, error: captureError } = await supabase.rpc(
+    const { data: captured, error: captureError } = await supabaseAdmin.rpc(
       'fn_hardware_capture_enrollment',
       { p_api_key: apiKey, p_card: rfidCredential }
     );
@@ -192,7 +192,7 @@ export async function POST(request: Request) {
   // The four-argument overload from migration 0010: no defaults on the trailing
   // parameters, so this call is unambiguous. p_rfid_card and p_rfid_uid are both
   // set to the resolved credential so either column can match it.
-  const { data, error } = await supabase.rpc('fn_hardware_punch', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_punch', {
     p_api_key: apiKey,
     p_biometric_id: biometricId,
     p_rfid_card: rfidCredential,

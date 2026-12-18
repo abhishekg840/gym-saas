@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, readJsonBody } from '@/lib/sqlstate';
-import { isUuid } from '@/lib/session';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 interface MealItem {
   meal_name: string;
@@ -59,12 +59,13 @@ const DEFAULT_PRESET_DIETS: Omit<DietPlan, 'id' | 'tenant_id' | 'created_at'>[] 
 ];
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tenantId = searchParams.get('tenant_id') || '';
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
 
-  if (!isUuid(tenantId)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
+  const { searchParams } = new URL(request.url);
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     const { data: flagRow } = await supabaseAdmin
@@ -101,11 +102,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
-  const tenantId = String(payload.tenant_id ?? '');
+  const scope = assertTenantScope(auth.session, payload.tenant_id ?? payload.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
   const planName = String(payload.plan_name ?? '').trim();
   const goal = String(payload.goal ?? 'Muscle Gain');
   const targetCalories = Number(payload.target_calories) || 2000;
@@ -117,8 +123,8 @@ export async function POST(request: Request) {
   const memberName = payload.assigned_member_name ? String(payload.assigned_member_name) : null;
   const memberPhone = payload.assigned_member_phone ? String(payload.assigned_member_phone) : null;
 
-  if (!isUuid(tenantId) || !planName) {
-    return badRequest('tenant_id and plan_name are required');
+  if (!planName) {
+    return badRequest('plan_name is required');
   }
 
   const newDiet: DietPlan = {

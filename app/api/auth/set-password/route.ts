@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/auth/set-password — writes a credential through the Phase 13 SQL
@@ -25,11 +26,14 @@ const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 72;
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['member', 'owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const role = String(body.role ?? '').trim().toLowerCase();
+  const role = String(body.role ?? auth.session.role ?? '').trim().toLowerCase();
   if (role !== 'member' && role !== 'owner' && role !== 'receptionist' && role !== 'super_admin') {
     return badRequest("role must be 'member' or an owner/staff role.");
   }
@@ -39,6 +43,13 @@ export async function POST(request: Request) {
 
   const targetId = role === 'member' ? memberId : userId;
   if (!isUuid(targetId)) return badRequest('A valid member_id or user_id is required.');
+
+  if (auth.session.role !== 'super_admin' && targetId !== auth.session.userId) {
+    return NextResponse.json(
+      { ok: false, error: 'Forbidden: you can only change your own password.' },
+      { status: 403 }
+    );
+  }
 
   const newPassword = String(body.new_password ?? body.password ?? '');
   const confirm = String(body.confirm ?? body.confirm_password ?? newPassword);
@@ -62,7 +73,7 @@ export async function POST(request: Request) {
   }
 
   if (role === 'member') {
-    const { data, error } = await supabase.rpc('fn_member_set_password', {
+    const { data, error } = await supabaseAdmin.rpc('fn_member_set_password', {
       p_member_id: targetId,
       p_current_password: currentPassword === undefined ? null : String(currentPassword),
       p_new_password: newPassword,
@@ -82,7 +93,7 @@ export async function POST(request: Request) {
     });
   }
 
-  const { data, error } = await supabase.rpc('fn_staff_set_password', {
+  const { data, error } = await supabaseAdmin.rpc('fn_staff_set_password', {
     p_user_id: targetId,
     // Staff ALWAYS proves the current credential — fn_staff_set_password
     // refuses an empty one, which is what stops an owner_id from being enough.

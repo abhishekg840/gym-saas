@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { readSession, isUuid, SESSION_KEY } from '@/lib/session';
+import { fetchServerSession, isUuid, SESSION_KEY } from '@/lib/session';
 
 export interface TenantBranding {
   name: string;
@@ -26,30 +26,36 @@ export function useTenantBranding() {
   const [loading, setLoading] = useState(true);
   const [tenantId, setTenantId] = useState<string | null>(null);
 
-  // 1. Initial hydration & zero-flicker cached read
+  // 1. Initial hydration from server-verified session cookie & zero-flicker cached read
   useEffect(() => {
-    const s = readSession();
-    const tId = s?.tenantId && isUuid(s.tenantId) ? s.tenantId : null;
-    if (tId) {
-      setTenantId(tId);
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
+      const tId = s?.tenantId && isUuid(s.tenantId) ? s.tenantId : null;
+      if (tId) {
+        setTenantId(tId);
 
-      // Try reading instant cache from localStorage
-      try {
-        const cached = localStorage.getItem(`vy_branding_${tId}`);
-        if (cached) {
-          const parsed = JSON.parse(cached) as TenantBranding;
-          setBranding(parsed);
-          applyBrandColor(parsed.primary_color);
-          setLoading(false);
-        } else if (s && s.tenantName) {
-          setBranding((prev) => ({ ...prev, name: s.tenantName || 'Gym' }));
+        // Try reading instant cache from localStorage
+        try {
+          const cached = localStorage.getItem(`vy_branding_${tId}`);
+          if (cached) {
+            const parsed = JSON.parse(cached) as TenantBranding;
+            setBranding(parsed);
+            applyBrandColor(parsed.primary_color);
+            setLoading(false);
+          } else if (s && s.tenantName) {
+            setBranding((prev) => ({ ...prev, name: s.tenantName || 'Gym' }));
+          }
+        } catch {
+          // Cache error ignored
         }
-      } catch {
-        // Cache error ignored
+      } else {
+        setLoading(false);
       }
-    } else {
-      setLoading(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Helper to dynamically apply CSS custom properties to root

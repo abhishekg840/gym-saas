@@ -12,7 +12,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import { isUuid, readSession } from '@/lib/session';
+import { fetchServerSession, isUuid } from '@/lib/session';
 import {
   LIVE_STATUS_META,
   gymClock,
@@ -74,12 +74,15 @@ export default function AttendanceLogsPage() {
   const [tenantId, setTenantId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // localStorage only exists in the browser, so the tenant id can only arrive
-  // after hydration — the same reason the member dashboard defers its session.
   useEffect(() => {
-    const session = readSession();
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTenantId(isUuid(session?.tenantId) ? session.tenantId : null);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active) return;
+      setTenantId(isUuid(session?.tenantId) ? (session!.tenantId as string) : null);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const { rows, loading, status, scopeError, refresh } = useLiveAttendance(tenantId);

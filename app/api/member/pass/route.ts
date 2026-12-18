@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid, normalizePhone10 } from '@/lib/session';
 import { badRequest, databaseError } from '@/lib/sqlstate';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/member/pass — the lightweight membership check behind the Gate Pass.
@@ -45,6 +46,9 @@ function daysLeft(membershipEnd: string | null): number {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['member', 'owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -53,7 +57,19 @@ export async function POST(request: Request) {
   }
 
   const rawMemberId = body.member_id ?? body.memberId;
-  const memberId = isUuid(rawMemberId) ? rawMemberId : null;
+  const requestedMemberId = isUuid(rawMemberId) ? rawMemberId : null;
+  const memberId =
+    auth.session.role === 'member'
+      ? requestedMemberId ?? auth.session.userId
+      : requestedMemberId;
+
+  if (auth.session.role === 'member' && memberId !== auth.session.userId) {
+    return NextResponse.json(
+      { ok: false, error: 'Forbidden: cannot read another member pass.' },
+      { status: 403 }
+    );
+  }
+
   const phone = memberId ? '' : normalizePhone10(String(body.phone ?? body.phone_number ?? ''));
 
   if (!memberId && phone.length !== 10) {
@@ -61,28 +77,35 @@ export async function POST(request: Request) {
   }
 
   try {
-    // Exact match first. The loose pass only runs for legacy rows saved with a
-    // +91 prefix or spaces, and it is still anchored to a full 10-digit tail
-    // rather than an arbitrary fragment.
-    const exact = memberId
-      ? await supabase.from('members').select(MEMBER_FIELDS).eq('id', memberId).limit(1)
-      : await supabase
+    let query = memberId
+      ? supabaseAdmin.from('members').select(MEMBER_FIELDS).eq('id', memberId)
+      : supabaseAdmin
           .from('members')
           .select(MEMBER_FIELDS)
           .eq('phone', phone)
-          .order('membership_end', { ascending: false })
-          .limit(5);
+          .order('membership_end', { ascending: false });
+
+    if (auth.session.role !== 'super_admin' && auth.session.tenantId) {
+      query = query.eq('tenant_id', auth.session.tenantId);
+    }
+
+    const exact = await query.limit(5);
 
     if (exact.error) return databaseError(exact.error, 'Membership lookup failed.');
     let rows = exact.data ?? [];
 
     if (rows.length === 0 && !memberId) {
-      const loose = await supabase
+      let looseQuery = supabaseAdmin
         .from('members')
         .select(MEMBER_FIELDS)
         .like('phone', `%${phone}`)
-        .order('membership_end', { ascending: false })
-        .limit(5);
+        .order('membership_end', { ascending: false });
+
+      if (auth.session.role !== 'super_admin' && auth.session.tenantId) {
+        looseQuery = looseQuery.eq('tenant_id', auth.session.tenantId);
+      }
+
+      const loose = await looseQuery.limit(5);
 
       if (loose.error) return databaseError(loose.error, 'Membership lookup failed.');
       rows = loose.data ?? [];
@@ -99,13 +122,29 @@ export async function POST(request: Request) {
     }
 
     const row = rows[0] as unknown as Record<string, unknown>;
+    if (auth.session.role === 'member' && String(row.id) !== auth.session.userId) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: cannot read another member pass.' },
+        { status: 403 }
+      );
+    }
     const tenantId = typeof row.tenant_id === 'string' ? row.tenant_id : null;
+    if (
+      auth.session.role !== 'super_admin' &&
+      auth.session.tenantId &&
+      tenantId !== auth.session.tenantId
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: cross-tenant access denied.' },
+        { status: 403 }
+      );
+    }
 
     let tenantName = 'your gym';
     let tenantUpiId: string | null = null;
 
     if (tenantId) {
-      const { data: tenant, error: tenantError } = await supabase
+      const { data: tenant, error: tenantError } = await supabaseAdmin
         .from('tenants')
         .select('id, name, upi_id')
         .eq('id', tenantId)

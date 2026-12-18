@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
+import { MissingEnvError, requireEnv } from '@/lib/env';
 
 /**
  * POST /api/webhooks/cashfree — Cashfree -> Vyroniq platform billing.
@@ -36,7 +37,12 @@ import { supabase } from '@/lib/supabase';
 const PAYMENT_SUCCESS = 'PAYMENT_SUCCESS_WEBHOOK';
 
 function cashfreeSecret(): string | null {
-  return process.env.CASHFREE_SECRET_KEY?.trim() || null;
+  try {
+    return requireEnv('CASHFREE_SECRET_KEY');
+  } catch (err) {
+    if (err instanceof MissingEnvError) return null;
+    throw err;
+  }
 }
 
 /**
@@ -113,7 +119,7 @@ export async function POST(request: Request) {
   // The single money-moving write. fn_platform_activate_subscription reads the
   // pending ledger row (so it activates the plan that was actually ordered),
   // extends the expiry, marks the ledger paid, and is idempotent on order_id.
-  const { data: result, error } = await supabase.rpc('fn_platform_activate_subscription', {
+  const { data: result, error } = await supabaseAdmin.rpc('fn_platform_activate_subscription', {
     p_order_id: orderId,
     p_payment_id: paymentId,
   });

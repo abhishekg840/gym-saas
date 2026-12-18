@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/settings — the gym's operating-hours schedule (Module 4.1.2).
@@ -24,13 +25,11 @@ const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 
 export async function GET(request: Request) {
   const u = new URL(request.url);
-  const rawTenantId = u.searchParams.get('tenant_id');
+  const auth = await authorizeTenant(request, [u.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const tenantId = isUuid(rawTenantId) ? rawTenantId : readTenantCookie(request);
-
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
-
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('tenants')
     .select('operating_hours, upi_id')
     .eq('id', tenantId)
@@ -52,10 +51,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = isUuid(body.tenant_id) || isUuid(body.tenantId)
-    ? String(body.tenant_id ?? body.tenantId)
-    : readTenantCookie(request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   // Payment identity (P0-4): the gym's UPI ID rides on the same route as the
   // rest of the owner's settings. Empty string clears it, which switches
@@ -63,7 +61,7 @@ export async function POST(request: Request) {
   if ('upi_id' in body || 'upiId' in body) {
     const vpa = String(body.upi_id ?? body.upiId ?? '').trim();
     if (vpa.length > 256) return badRequest('That UPI ID is too long.');
-    const { data, error } = await supabase.rpc('fn_tenant_set_upi_id', {
+    const { data, error } = await supabaseAdmin.rpc('fn_tenant_set_upi_id', {
       p_tenant_id: tenantId,
       p_upi_id: vpa || null,
     });
@@ -95,7 +93,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const { data, error } = await supabase.rpc('fn_tenant_set_operating_hours', {
+  const { data, error } = await supabaseAdmin.rpc('fn_tenant_set_operating_hours', {
     p_tenant_id: tenantId,
     p_hours: source,
   });

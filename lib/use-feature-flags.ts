@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import { readSession, isUuid } from '@/lib/session';
+import { fetchServerSession, isUuid } from '@/lib/session';
 
 export type EnterpriseFeatureFlag =
   | 'qr_gate'
@@ -31,23 +31,29 @@ export function useFeatureFlags() {
   const [tenantId, setTenantId] = useState<string | null>(null);
 
   useEffect(() => {
-    const s = readSession();
-    if (s && isUuid(s.tenantId)) {
-      setTenantId(s.tenantId);
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
+      if (s && isUuid(s.tenantId)) {
+        setTenantId(s.tenantId);
 
-      // Check localStorage cache first for immediate zero-flicker render
-      try {
-        const cached = localStorage.getItem(`vy_flags_${s.tenantId}`);
-        if (cached) {
-          setFlags(JSON.parse(cached));
-          setLoading(false);
+        // Check localStorage cache first for immediate zero-flicker render
+        try {
+          const cached = localStorage.getItem(`vy_flags_${s.tenantId}`);
+          if (cached) {
+            setFlags(JSON.parse(cached));
+            setLoading(false);
+          }
+        } catch {
+          // Cache read ignored
         }
-      } catch {
-        // Cache read ignored
+      } else {
+        setLoading(false);
       }
-    } else {
-      setLoading(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const refresh = useCallback(async () => {

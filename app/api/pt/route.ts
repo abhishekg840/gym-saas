@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import type { PtSubscription } from '@/lib/crm';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/pt — personal-training packages (Module 3.3).
@@ -44,13 +45,6 @@ function firstOf<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 function parseDate(raw: unknown): { value: string | null; invalid: boolean } {
   if (raw === null || raw === undefined || raw === '') return { value: null, invalid: false };
   const text = String(raw);
@@ -67,10 +61,11 @@ function parseDate(raw: unknown): { value: string | null; invalid: boolean } {
 }
 
 export async function GET(request: Request) {
-  const tenantId = resolveTenant([new URL(request.url).searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('pt_subscriptions')
     .select(PT_COLUMNS)
     .eq('tenant_id', tenantId)
@@ -108,8 +103,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const action = String(body.action ?? 'log_session');
 
@@ -118,7 +114,7 @@ export async function POST(request: Request) {
     const subscriptionId = body.subscription_id ?? body.subscriptionId;
     if (!isUuid(subscriptionId)) return badRequest('subscription_id must be a valid UUID.');
 
-    const { data, error } = await supabase.rpc('fn_pt_log_session', {
+    const { data, error } = await supabaseAdmin.rpc('fn_pt_log_session', {
       p_subscription_id: subscriptionId,
       p_tenant_id: tenantId,
     });
@@ -153,7 +149,7 @@ export async function POST(request: Request) {
     const end = parseDate(body.end_date ?? body.endDate);
     if (end.invalid) return badRequest('end_date must be a real date formatted YYYY-MM-DD.');
 
-    const { data, error } = await supabase.rpc('fn_pt_create_subscription', {
+    const { data, error } = await supabaseAdmin.rpc('fn_pt_create_subscription', {
       p_tenant_id: tenantId,
       p_member_id: memberId,
       p_trainer_id: trainerId,

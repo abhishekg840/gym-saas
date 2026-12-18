@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { badRequest } from '@/lib/sqlstate';
-import { isUuid } from '@/lib/session';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 const ALL_15_FLAGS = [
   'qr_gate',
@@ -22,12 +21,13 @@ const ALL_15_FLAGS = [
 ] as const;
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tenantId = searchParams.get('tenant_id') || '';
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
 
-  if (!isUuid(tenantId)) {
-    return badRequest('tenant_id must be a valid UUID');
-  }
+  const { searchParams } = new URL(request.url);
+  const scope = assertTenantScope(auth.session, searchParams.get('tenant_id'));
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
 
   try {
     const { data: rows, error } = await supabaseAdmin

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { assertTenantScope, requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/admin/payments/collect — record a membership fee payment and issue a receipt.
@@ -25,14 +26,18 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * Tenant scope is enforced on every write.
  */
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
   const memberId = payload.member_id ? String(payload.member_id) : null;
-  const tenantId =
-    String(payload.tenant_id ?? payload.tenantId ?? '') ||
-    readTenantCookie(request);
+  const scope = assertTenantScope(auth.session, payload.tenant_id ?? payload.tenantId);
+  if (!scope.ok) return scope.response;
+  const tenantId = scope.tenantId;
+
   const planName = String(payload.plan_name ?? '').trim() || null;
   const durationDays = Number(payload.duration_days) || 0;
   const totalFee = Number(payload.total_fee) || 0;
@@ -40,13 +45,6 @@ export async function POST(request: Request) {
   const discount = Number(payload.discount) || 0;
   const paymentMethod = String(payload.payment_method ?? 'cash').trim();
   const notes = String(payload.notes ?? '').trim() || null;
-
-  if (!tenantId || !isUuid(tenantId)) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
 
   if (!memberId || !isUuid(memberId)) {
     return badRequest('member_id is required.');

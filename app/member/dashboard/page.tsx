@@ -33,10 +33,9 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { readSession, clearSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, readSession, clearSession, type GymSession } from '@/lib/session';
 import { hardSignOut } from '@/lib/logout';
 import LiveCrowdCard from '@/components/live-crowd-card';
-import { supabase } from '@/lib/supabase';
 import { PASS_WINDOW_MS } from '@/lib/passtoken';
 import { mintGatePass } from '@/lib/passmint';
 import AvatarUploader from '@/components/avatar-uploader';
@@ -303,12 +302,17 @@ export default function MemberDashboard() {
     setStats(memberStats);
   }, [memberId]);
 
-  /** Reads the stored session once, then leaves routing to the effect below. */
+  /** Hydrates verified session from vyroniq_session cookie on mount. */
   useEffect(() => {
-    // localStorage is an external store, so reading it belongs in an effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSession(readSession());
-    setReady(true);
+    let active = true;
+    void fetchServerSession().then((verified) => {
+      if (!active) return;
+      setSession(verified ?? readSession());
+      setReady(true);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -349,17 +353,15 @@ export default function MemberDashboard() {
 
     void (async () => {
       try {
-        const { data, error } = await supabase
-          .from('gym_users')
-          .select('id, phone')
-          .eq('tenant_id', staffTenant);
-
-        if (cancelled || error) return;
-
-        const match = ((data ?? []) as Array<{ id: string; phone: string }>).some(
-          (row) => (row.phone ?? '').replace(/\D/g, '').slice(-10) === staffPhone
+        if (!memberId) return;
+        const res = await fetch(
+          `/api/member/companion?member_id=${encodeURIComponent(memberId)}`,
+          { credentials: 'same-origin', cache: 'no-store' }
         );
-        if (!cancelled) setIsStaffToo(match);
+        const json = (await res.json()) as { ok?: boolean; is_staff_too?: boolean };
+        if (!cancelled && res.ok && json.ok) {
+          setIsStaffToo(Boolean(json.is_staff_too));
+        }
       } catch {
         /* the badge is a convenience; stay hidden on failure */
       }
@@ -431,12 +433,18 @@ export default function MemberDashboard() {
 
     let cancelled = false;
     void (async () => {
-      const { data: row } = await supabase
-        .from('profiles')
-        .select('avatar_url')
-        .eq('user_id', memberId)
-        .maybeSingle();
-      if (!cancelled) setAvatarUrl(row?.avatar_url ?? null);
+      try {
+        const res = await fetch(
+          `/api/member/companion?member_id=${encodeURIComponent(memberId)}`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as { ok?: boolean; avatar_url?: string | null };
+        if (!cancelled && res.ok && json.ok) {
+          setAvatarUrl(json.avatar_url ?? null);
+        }
+      } catch {
+        /* ignore */
+      }
     })();
 
     return () => {
@@ -449,15 +457,18 @@ export default function MemberDashboard() {
     const tenantId = data?.tenant_id ?? pass?.tenant_id;
     if (!tenantId) return;
 
-    const since = new Date(Date.now() - 90 * 60 * 1000).toISOString();
-    const { count, error } = await supabase
-      .from('attendances')
-      .select('id', { count: 'exact', head: true })
-      .eq('tenant_id', tenantId)
-      .eq('status', 'granted')
-      .gte('punch_time', since);
-
-    if (!error && typeof count === 'number') setInsideNow(count);
+    try {
+      const res = await fetch(
+        `/api/attendance?view=rush&tenant_id=${encodeURIComponent(tenantId)}`,
+        { credentials: 'same-origin', cache: 'no-store' }
+      );
+      const json = (await res.json()) as { ok?: boolean; insideNow?: number };
+      if (res.ok && json.ok && typeof json.insideNow === 'number') {
+        setInsideNow(json.insideNow);
+      }
+    } catch {
+      /* keep previous count */
+    }
   }, [data?.tenant_id, pass?.tenant_id]);
 
   useEffect(() => {
@@ -944,12 +955,17 @@ function HomeTab({
     if (!memberId) return;
     let cancelled = false;
     void (async () => {
-      const { data: rows } = await supabase.rpc('fn_member_sessions', {
-        p_member_id: memberId,
-        p_limit: 8,
-      });
-      if (cancelled) return;
-      setSessions(Array.isArray(rows) ? (rows as FloorSession[]) : []);
+      try {
+        const res = await fetch(
+          `/api/member/sessions?member_id=${encodeURIComponent(memberId)}&limit=8`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as { ok?: boolean; sessions?: FloorSession[] };
+        if (cancelled) return;
+        setSessions(res.ok && json.ok && Array.isArray(json.sessions) ? json.sessions : []);
+      } catch {
+        if (!cancelled) setSessions([]);
+      }
     })();
     return () => {
       cancelled = true;
@@ -1864,18 +1880,20 @@ function StoreTab({ data, onFlash, onSaved }: TabProps) {
       return;
     }
 
-    // image_url MUST be in the column list. PostgREST does not return columns
-    // that were not asked for, so omitting it here is why every product rendered
-    // as the generic cube icon even after the till uploaded a photo.
-    const { data: rows } = await supabase
-      .from('products')
-      .select('id, name, category, selling_price, stock_quantity, image_url')
-      .eq('tenant_id', tenantId)
-      .order('name', { ascending: true })
-      .limit(200);
-
-    setItems((rows ?? []) as unknown as StoreItem[]);
-    setLoading(false);
+    try {
+      const res = await fetch(
+        `/api/store?tenant_id=${encodeURIComponent(tenantId)}&orders=0`,
+        { credentials: 'same-origin', cache: 'no-store' }
+      );
+      const json = (await res.json()) as { ok?: boolean; products?: StoreItem[] };
+      if (res.ok && json.ok && Array.isArray(json.products)) {
+        setItems(json.products);
+      }
+    } catch {
+      /* keep empty */
+    } finally {
+      setLoading(false);
+    }
   }, [tenantId]);
 
   useEffect(() => {

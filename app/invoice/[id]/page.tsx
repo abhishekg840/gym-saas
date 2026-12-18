@@ -1,7 +1,6 @@
 'use client';
 
 import { use, useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { Dumbbell, Printer, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -12,6 +11,11 @@ interface InvoiceDetails {
   payment_method: string;
   status: string;
   issued_at: string;
+  tenant?: {
+    name?: string | null;
+    phone?: string | null;
+    logo_url?: string | null;
+  } | null;
   members: {
     full_name: string;
     phone: string;
@@ -29,36 +33,28 @@ export default function InvoiceReceiptPage({ params }: { params: Promise<{ id: s
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     async function loadInvoice() {
-      const { data, error } = await supabase
-        .from('invoices')
-        .select(`
-          id,
-          invoice_number,
-          amount,
-          payment_method,
-          status,
-          issued_at,
-          members (
-            full_name,
-            phone,
-            email,
-            membership_end,
-            plans (
-              name
-            )
-          )
-        `)
-        .eq('id', resolvedParams.id)
-        .maybeSingle();
-
-      if (!error && data) {
-        setInvoice(data as unknown as InvoiceDetails);
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(resolvedParams.id)}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const json = (await res.json()) as { ok?: boolean; invoice?: InvoiceDetails };
+        if (active && res.ok && json.ok && json.invoice) {
+          setInvoice(json.invoice);
+        }
+      } catch {
+        // Leave null to show not-found screen cleanly
+      } finally {
+        if (active) setLoading(false);
       }
-      setLoading(false);
     }
 
-    loadInvoice();
+    void loadInvoice();
+    return () => {
+      active = false;
+    };
   }, [resolvedParams.id]);
 
   if (loading) {
@@ -112,7 +108,9 @@ export default function InvoiceReceiptPage({ params }: { params: Promise<{ id: s
               <Dumbbell className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-white print:text-black">GLITCH FIESTA GYM</h1>
+              <h1 className="text-xl font-bold tracking-tight text-white print:text-black">
+                {invoice.tenant?.name || 'GYM RECEIPT'}
+              </h1>
               <p className="text-xs text-neutral-400 print:text-neutral-600">Official Membership Tax Receipt</p>
             </div>
           </div>

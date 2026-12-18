@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/branches — multi-branch foundation (Module 11.2).
@@ -20,13 +21,6 @@ const MISSING_TENANT =
 
 const COLUMNS = 'id, tenant_id, name, address, phone, is_active, created_at';
 
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 function parseName(raw: unknown): string {
   return String(raw ?? '').trim().slice(0, 80);
 }
@@ -36,10 +30,11 @@ function parseOptionalText(raw: unknown, max: number): string | null {
 }
 
 export async function GET(request: Request) {
-  const tenantId = resolveTenant([new URL(request.url).searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('branches')
     .select(COLUMNS)
     .eq('tenant_id', tenantId)
@@ -54,13 +49,14 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const name = parseName(body.name);
   if (name.length < 2) return badRequest('Branch name must be at least 2 characters.');
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('branches')
     .insert({
       tenant_id: tenantId,
@@ -81,8 +77,9 @@ export async function PATCH(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const branchId = body.branch_id ?? body.branchId;
   if (!isUuid(branchId)) return badRequest('branch_id must be a valid UUID.');
@@ -104,7 +101,7 @@ export async function PATCH(request: Request) {
     return badRequest('Nothing to update. Send name, address, phone or is_active.');
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('branches')
     .update(patch)
     .eq('id', branchId)

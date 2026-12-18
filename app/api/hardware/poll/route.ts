@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, databaseError, readDeviceBody } from '@/lib/sqlstate';
 
 /**
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
   if (!apiKey) return badRequest('api_key is required.');
   if (apiKey.length > 80) return badRequest('api_key is not valid.');
 
-  const { data, error } = await supabase.rpc('fn_hardware_claim_enrollment_job', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_claim_enrollment_job', {
     p_api_key: apiKey,
     p_device_id: firstNonEmpty(body.device_id, body.deviceId) || null,
   });

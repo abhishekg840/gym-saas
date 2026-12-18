@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, databaseError } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * GET /api/hardware/slots?tenant_id=…  ->  { ok, slot }
@@ -15,17 +15,11 @@ import { badRequest, databaseError } from '@/lib/sqlstate';
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const fromQuery = url.searchParams.get('tenant_id');
-  const tenantId = isUuid(fromQuery) ? fromQuery : readTenantCookie(request);
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
-
-  const { data, error } = await supabase.rpc('fn_next_biometric_slot', {
+  const { data, error } = await supabaseAdmin.rpc('fn_next_biometric_slot', {
     p_tenant_id: tenantId,
   });
 

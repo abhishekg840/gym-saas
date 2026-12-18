@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid, normalizePhone10 } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import { PASS_WINDOW_MS, type PassGeoProof } from '@/lib/passtoken';
 import { signPassToken } from '@/lib/passtoken-server';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/member/pass/mint — the only way a gate pass comes into existence.
@@ -17,16 +18,29 @@ import { signPassToken } from '@/lib/passtoken-server';
  * lives; a client-built QR string could be reproduced for any member id. The
  * kiosk still re-checks freeze, expiry and window at scan time.
  */
-const MEMBER_FIELDS = 'id, phone';
+const MEMBER_FIELDS = 'id, phone, tenant_id';
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['member', 'owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
   const memberId = isUuid(body.id ?? body.member_id ?? body.memberId)
     ? String(body.id ?? body.member_id ?? body.memberId)
-    : null;
+    : auth.session.role === 'member'
+      ? auth.session.userId
+      : null;
+
+  if (auth.session.role === 'member' && memberId !== auth.session.userId) {
+    return NextResponse.json(
+      { ok: false, error: 'Forbidden: cannot mint a pass for another member.' },
+      { status: 403 }
+    );
+  }
+
   const phone10 = normalizePhone10(String(body.ph ?? body.phone ?? ''));
 
   if (!memberId) return badRequest('A valid member id is required to mint a pass.');
@@ -55,7 +69,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from('members')
       .select(MEMBER_FIELDS)
       .eq('id', memberId)
@@ -66,6 +80,17 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { ok: false, error: 'No membership found for this pass.' },
         { status: 404 }
+      );
+    }
+
+    if (
+      auth.session.role !== 'super_admin' &&
+      auth.session.tenantId &&
+      (data as { tenant_id?: unknown }).tenant_id !== auth.session.tenantId
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: cross-tenant pass mint denied.' },
+        { status: 403 }
       );
     }
 

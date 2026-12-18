@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { MissingEnvError, requireEnv } from '@/lib/env';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/super-admin/billing/create-order — open a Cashfree order for a gym
@@ -47,12 +49,21 @@ function cashfreeBase(): { base: string; env: CashfreeEnv } {
 }
 
 function cashfreeCredentials(): { appId: string; secret: string } | null {
-  const appId = process.env.CASHFREE_APP_ID?.trim();
-  const secret = process.env.CASHFREE_SECRET_KEY?.trim();
-  return appId && secret ? { appId, secret } : null;
+  try {
+    return {
+      appId: requireEnv('CASHFREE_APP_ID'),
+      secret: requireEnv('CASHFREE_SECRET_KEY'),
+    };
+  } catch (err) {
+    if (err instanceof MissingEnvError) return null;
+    throw err;
+  }
 }
 
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
@@ -71,7 +82,7 @@ export async function POST(request: Request) {
   const amount = PLAN_PRICES[planId][billingCycle];
 
   // 2. Owner identity for Cashfree customer_details.
-  const { data: tenant, error: tenantError } = await supabase
+  const { data: tenant, error: tenantError } = await supabaseAdmin
     .from('tenants')
     .select('id, name, owner_name, phone')
     .eq('id', tenantId)
@@ -80,7 +91,7 @@ export async function POST(request: Request) {
   if (!tenant) return badRequest('Gym not found.', 404);
 
   // The owner's email is not on tenants; it lives on the owner's gym_users row.
-  const { data: ownerRow } = await supabase
+  const { data: ownerRow } = await supabaseAdmin
     .from('gym_users')
     .select('full_name, phone, email')
     .eq('tenant_id', tenantId)
@@ -161,7 +172,7 @@ export async function POST(request: Request) {
   //    the operator can reconcile by order_id, but we surface it so it is not
   //    silent. The amount here is advisory — fn_platform_record_order re-derives
   //    it from the plan id.
-  const { error: ledgerError } = await supabase.rpc('fn_platform_record_order', {
+  const { error: ledgerError } = await supabaseAdmin.rpc('fn_platform_record_order', {
     p_tenant_id: tenantId,
     p_order_id: orderId,
     p_payment_session_id: String(cfJson.payment_session_id),

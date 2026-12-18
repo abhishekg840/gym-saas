@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { ShieldCheck, ShieldAlert, Dumbbell, RefreshCw, Camera, ArrowLeft, Volume2, LogIn, LogOut, Flame, Sparkles } from 'lucide-react';
 import Link from 'next/link';
-import { readSession } from '@/lib/session';
+import { fetchServerSession, readSession } from '@/lib/session';
 
 /** Which way the next scan is read: auto-smart, entry (Check-In) or exit (Check-Out). */
 type ScanMode = 'auto' | 'in' | 'out';
@@ -36,6 +36,19 @@ export default function GymScanner() {
   const lastScannedTokenRef = useRef<string>('');
   const lastScannedTimeRef = useRef<number>(0);
   const autoResetTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const sessionTenantRef = useRef<string | null>(readSession()?.tenantId ?? null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchServerSession().then((verified) => {
+      if (active && verified?.tenantId) {
+        sessionTenantRef.current = verified.tenantId;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /** Switch gate direction. Clears the repeat-scan guard so the very next pass
    *  reads as the new direction instead of being swallowed by the cooldown. */
@@ -150,7 +163,7 @@ export default function GymScanner() {
               body: JSON.stringify({
                 token: decodedText,
                 mode: selectedMode,
-                tenant_id: readSession()?.tenantId ?? null,
+                tenant_id: sessionTenantRef.current ?? readSession()?.tenantId ?? null,
               }),
             });
 

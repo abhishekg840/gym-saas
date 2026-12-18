@@ -1,4 +1,3 @@
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { AVATAR_BUCKET, MAX_AVATAR_BYTES, uploadImage, validateImageFile } from '@/lib/media';
 
@@ -22,7 +21,7 @@ export const MAX_AVATAR_FILE_BYTES = MAX_AVATAR_BYTES;
  */
 export function avatarPath(tenantId: string | null, memberId: string): string {
   const tenant = isUuid(tenantId) ? tenantId : 'unscoped';
-  return `${tenant}/${memberId}/avatar.jpg`;
+  return `tenant_${tenant}/${memberId}/avatar.jpg`;
 }
 
 // -----------------------------------------------------------------------------
@@ -65,22 +64,31 @@ export async function loadHardwareIdentity(
 ): Promise<HardwareIdentity | null> {
   if (!isUuid(memberId)) return null;
 
-  const { data, error } = await supabase.rpc('fn_member_hardware_identity', {
-    p_member_id: memberId,
-  });
-  if (error) return null;
+  try {
+    const res = await fetch(
+      `/api/member/hardware-identity?member_id=${encodeURIComponent(memberId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as {
+      ok?: boolean;
+      identity?: Record<string, unknown>;
+    };
+    if (!res.ok || !json.ok) return null;
 
-  const row = (data ?? {}) as Record<string, unknown>;
-  const str = (value: unknown) => (typeof value === 'string' && value ? value : null);
+    const row = (json.identity ?? {}) as Record<string, unknown>;
+    const str = (value: unknown) => (typeof value === 'string' && value ? value : null);
 
-  return {
-    rfid_masked: str(row.rfid_masked),
-    rfid_tail: str(row.rfid_tail),
-    rfid_linked: Boolean(row.rfid_linked),
-    slot_id: str(row.slot_id),
-    slot_label: str(row.slot_label),
-    biometric_linked: Boolean(row.biometric_linked),
-  };
+    return {
+      rfid_masked: str(row.rfid_masked),
+      rfid_tail: str(row.rfid_tail),
+      rfid_linked: Boolean(row.rfid_linked),
+      slot_id: str(row.slot_id),
+      slot_label: str(row.slot_label),
+      biometric_linked: Boolean(row.biometric_linked),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** `•••• 9A4F` when linked, `Not Linked` when not. */
@@ -151,11 +159,24 @@ export async function uploadAvatar(input: {
     return { ok: false, error: avatarError(uploaded.error ?? '') };
   }
 
-  const { error } = await supabase.rpc('fn_member_set_avatar', {
-    p_member_id: input.memberId,
-    p_avatar_url: uploaded.url,
-  });
-  if (error) return { ok: false, error: avatarError(error.message) };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_avatar',
+        member_id: input.memberId,
+        avatar_url: uploaded.url,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: avatarError(json.error ?? '') };
+    }
+  } catch {
+    return { ok: false, error: avatarError('') };
+  }
 
   return { ok: true, url: cacheBust(uploaded.url, Date.now()) };
 }
@@ -170,11 +191,24 @@ export async function removeAvatar(memberId: string): Promise<AvatarResult> {
     return { ok: false, error: 'Your session is stale — sign in again to change your photo.' };
   }
 
-  const { error } = await supabase.rpc('fn_member_set_avatar', {
-    p_member_id: memberId,
-    p_avatar_url: null,
-  });
-  if (error) return { ok: false, error: avatarError(error.message) };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_avatar',
+        member_id: memberId,
+        avatar_url: null,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: avatarError(json.error ?? '') };
+    }
+  } catch {
+    return { ok: false, error: avatarError('') };
+  }
 
   return { ok: true, url: null };
 }

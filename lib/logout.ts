@@ -112,7 +112,17 @@ function purgeWebStorage(): void {
  * to /login?logged_out=true when it finishes.
  */
 export async function hardSignOut(): Promise<void> {
-  // 1. Auth first, and scoped locally. Never throws the caller out of the flow:
+  // 1. Clear HttpOnly server session cookie + Supabase cookies.
+  try {
+    await fetch('/api/auth/signout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    /* local cleanup + redirect still run */
+  }
+
+  // 2. Auth scoped locally. Never throws the caller out of the flow:
   //    a network failure here must not strand the user on a protected screen.
   try {
     await supabase.auth.signOut({ scope: 'local' });
@@ -120,14 +130,14 @@ export async function hardSignOut(): Promise<void> {
     /* the storage sweep below is what actually guarantees the logout */
   }
 
-  // 2. App session + tenant cookie.
+  // 3. App session + legacy cookie.
   clearSession();
 
-  // 3. Everything else the browser kept.
+  // 4. Everything else the browser kept.
   purgeWebStorage();
   purgeAuthCookies();
 
-  // 4. Hard navigation. The flag tells /login to suppress its own
+  // 5. Hard navigation. The flag tells /login to suppress its own
   //    "you're already signed in" redirect, closing the loop.
   window.location.assign('/login?logged_out=true');
 }

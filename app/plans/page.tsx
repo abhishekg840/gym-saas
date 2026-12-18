@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import { useState, useEffect, useCallback } from 'react';
+import { fetchServerSession } from '@/lib/session';
 import { Plus, Trash2, Tag, Clock, IndianRupee } from 'lucide-react';
 import PageHeader from '@/components/page-header';
 
@@ -26,54 +26,90 @@ export default function PlansPage() {
   const [duration, setDuration] = useState('30');
   const [price, setPrice] = useState('');
   const [description, setDescription] = useState('');
+  const [tenantId, setTenantId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function fetchPlans() {
-    const { data, error } = await supabase
-      .from('plans')
-      .select('*')
-      .order('duration_days', { ascending: true });
-    if (data) setPlans(data);
-    if (error) console.error('Fetch error:', error.message);
-  }
+  const fetchPlans = useCallback(async (tId?: string | null) => {
+    const scopeId = tId ?? tenantId;
+    if (!scopeId) return;
+    try {
+      const res = await fetch(`/api/plans?tenant_id=${encodeURIComponent(scopeId)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; plans?: Plan[]; error?: string };
+      if (res.ok && json.ok && json.plans) {
+        setPlans(json.plans);
+      } else if (json.error) {
+        console.error('Fetch error:', json.error);
+      }
+    } catch (err) {
+      console.error('Fetch error:', err);
+    }
+  }, [tenantId]);
 
   useEffect(() => {
-    // Load-on-mount, not render-derived state: the setStates land after the await.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchPlans();
-  }, []);
+    let active = true;
+    void fetchServerSession().then((session) => {
+      if (!active || !session?.tenantId) return;
+      setTenantId(session.tenantId);
+      void fetchPlans(session.tenantId);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchPlans]);
 
   async function handleAddPlan(e: React.FormEvent) {
     e.preventDefault();
+    if (!tenantId) return;
     setLoading(true);
 
-    const { error } = await supabase.from('plans').insert([
-      {
-        name: name.trim(),
-        duration_days: parseInt(duration),
-        price: parseFloat(price) || 0,
-        description: description.trim(),
-      },
-    ]);
-
-    if (!error) {
-      setName('');
-      setPrice('');
-      setDescription('');
-      fetchPlans();
-    } else {
-      alert(error.message);
+    try {
+      const res = await fetch('/api/plans', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          name: name.trim(),
+          duration_days: parseInt(duration, 10),
+          price: parseFloat(price) || 0,
+          description: description.trim(),
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok && json.ok) {
+        setName('');
+        setPrice('');
+        setDescription('');
+        void fetchPlans(tenantId);
+      } else {
+        alert(json.error ?? 'Could not add plan.');
+      }
+    } catch {
+      alert('Could not reach the server.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   async function handleDeletePlan(id: string, planName: string) {
+    if (!tenantId) return;
     if (!confirm(`Are you sure you want to delete ${planName}?`)) return;
-    const { error } = await supabase.from('plans').delete().eq('id', id);
-    if (!error) {
-      fetchPlans();
-    } else {
-      alert(error.message);
+    try {
+      const res = await fetch(
+        `/api/plans?id=${encodeURIComponent(id)}&tenant_id=${encodeURIComponent(tenantId)}`,
+        { method: 'DELETE', credentials: 'same-origin' }
+      );
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok && json.ok) {
+        void fetchPlans(tenantId);
+      } else {
+        alert(json.error ?? 'Could not delete plan.');
+      }
+    } catch {
+      alert('Could not reach the server.');
     }
   }
 

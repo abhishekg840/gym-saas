@@ -1,7 +1,6 @@
 'use client';
 
 import { use, useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { Dumbbell } from 'lucide-react';
 import Link from 'next/link';
 
@@ -18,15 +17,20 @@ export default function WhiteLabelGymPortal({ params }: { params: Promise<{ slug
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase
-      .from('gyms')
-      .select('*')
-      .eq('slug', resolvedParams.slug)
-      .maybeSingle()
-      .then(({ data }: { data: GymInfo | null }) => {
-        if (data) setGym(data);
+    let active = true;
+    fetch(`/api/public/gym?slug=${encodeURIComponent(resolvedParams.slug)}`)
+      .then((res) => res.json())
+      .then((json: { ok?: boolean; gym?: GymInfo | null }) => {
+        if (!active) return;
+        if (json.ok && json.gym) setGym(json.gym);
         setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
       });
+    return () => {
+      active = false;
+    };
   }, [resolvedParams.slug]);
 
   if (loading) {

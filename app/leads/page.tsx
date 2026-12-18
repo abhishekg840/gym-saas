@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, isUuid, type GymSession } from '@/lib/session';
 import {
   PIPELINE_STAGES,
   LEAD_SOURCES,
@@ -270,43 +269,47 @@ export default function LeadsPipelinePage() {
   }, []);
 
   useEffect(() => {
-    const parsed = readSession();
-    if (!parsed) {
-      router.push('/login');
-      return;
-    }
+    let active = true;
+    void fetchServerSession().then((parsed) => {
+      if (!active) return;
+      if (!parsed) {
+        router.push('/login');
+        return;
+      }
 
-    // localStorage only exists in the browser, so the session can only arrive
-    // after hydration. This setState is the whole point of the effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSession(parsed);
+      setSession(parsed);
 
-    if (!isUuid(parsed.tenantId)) {
-      setNotice('No gym is linked to this session. Sign in again to load the pipeline.');
-      setNoticeKind('bad');
-      return;
-    }
+      if (!isUuid(parsed.tenantId)) {
+        setNotice('No gym is linked to this session. Sign in again to load the pipeline.');
+        setNoticeKind('bad');
+        return;
+      }
 
-    reload(parsed.tenantId ?? null);
+      reload(parsed.tenantId ?? null);
+    });
+    return () => {
+      active = false;
+    };
   }, [router, reload]);
 
-  // Plans feed the conversion modal, scoped exactly like the dashboard: this
-  // gym's packages, plus any global template rows.
   useEffect(() => {
     if (!tenantId) return;
 
     let cancelled = false;
     (async () => {
-      const { data } = await supabase
-        .from('plans')
-        .select('id, name, duration_days, price')
-        .or(`tenant_id.eq.${tenantId},tenant_id.is.null`)
-        .order('duration_days', { ascending: true });
-
-      if (cancelled || !data || data.length === 0) return;
-      setPlans(data as Plan[]);
-      setConvertPlanId(data[0].id);
-      setConvertAmount(String(data[0].price));
+      try {
+        const res = await fetch(`/api/plans?tenant_id=${encodeURIComponent(tenantId)}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const json = (await res.json()) as { ok?: boolean; plans?: Plan[] };
+        if (cancelled || !res.ok || !json.ok || !json.plans || json.plans.length === 0) return;
+        setPlans(json.plans);
+        setConvertPlanId(json.plans[0].id);
+        setConvertAmount(String(json.plans[0].price));
+      } catch {
+        /* non-fatal */
+      }
     })();
 
     return () => {

@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { User } from '@supabase/supabase-js';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseAdmin } from '@/lib/supabase';
 import { isUuid, type GymSession } from '@/lib/session';
+import { attachSessionCookie } from '@/lib/auth-session';
 import { badRequest, readJsonBody } from '@/lib/sqlstate';
+import { MissingEnvError } from '@/lib/env';
 
 /**
  * POST /api/auth/google
@@ -53,7 +55,7 @@ async function seedAvatar(user: User, userId: string, tenantId: string | null): 
   const picture = user.user_metadata?.picture;
   if (typeof picture !== 'string' || !picture.startsWith('https://')) return;
 
-  await supabase.from('profiles').upsert(
+  await supabaseAdmin.from('profiles').upsert(
     {
       user_id: userId,
       tenant_id: tenantId,
@@ -78,68 +80,90 @@ export async function POST(request: Request) {
   const email = String(authData.user.email ?? '').trim().toLowerCase();
   if (!email) return badRequest('That Google account has no email address.', 403);
 
-  // 1. Staff first: reception and owners want their console, not the member app.
-  //    gym_users may predate the email column — PostgREST then answers with an
-  //    error, which we read as "no staff match" rather than a failure.
-  const staffResult = await supabase
-    .from('gym_users')
-    .select('id, full_name, phone, role, tenant_id')
-    .ilike('email', email)
-    .limit(1);
+  try {
+    // 1. Staff first: reception and owners want their console, not the member app.
+    const staffResult = await supabaseAdmin
+      .from('gym_users')
+      .select('id, full_name, phone, role, tenant_id')
+      .ilike('email', email)
+      .limit(1);
 
-  const staffRow = staffResult.error
-    ? undefined
-    : ((staffResult.data ?? []) as unknown as StaffRow[])[0];
+    const staffRow = staffResult.error
+      ? undefined
+      : ((staffResult.data ?? []) as unknown as StaffRow[])[0];
 
-  if (staffRow) {
-    const tenantId = isUuid(staffRow.tenant_id) ? staffRow.tenant_id : null;
-    await seedAvatar(authData.user, staffRow.id, tenantId);
+    if (staffRow) {
+      const tenantId = isUuid(staffRow.tenant_id) ? staffRow.tenant_id : null;
+      await seedAvatar(authData.user, staffRow.id, tenantId);
+
+      const session: GymSession = {
+        userId: staffRow.id,
+        role: staffRow.role ?? 'receptionist',
+        name: staffRow.full_name ?? 'Staff',
+        phone: staffRow.phone ?? '',
+        tenantId,
+      };
+      const res = NextResponse.json({ ok: true, session });
+      return await attachSessionCookie(res, {
+        userId: session.userId,
+        role: session.role,
+        tenantId: session.tenantId ?? null,
+      });
+    }
+
+    // 2. Members: the enrolled email is the match key.
+    const memberResult = await supabaseAdmin
+      .from('members')
+      .select('id, full_name, phone, username, tenant_id')
+      .ilike('email', email)
+      .limit(1);
+
+    if (memberResult.error) {
+      return NextResponse.json(
+        { ok: false, reason: 'Sign-in is unavailable right now. Please retry.' },
+        { status: 500 }
+      );
+    }
+
+    const memberRow = ((memberResult.data ?? []) as unknown as MemberRow[])[0];
+    if (!memberRow) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reason: `${email} is not enrolled at this gym yet. Ask the front desk to add your email, or sign in with your number.`,
+        },
+        { status: 403 }
+      );
+    }
+
+    const tenantId = isUuid(memberRow.tenant_id) ? memberRow.tenant_id : null;
+    await seedAvatar(authData.user, memberRow.id, tenantId);
 
     const session: GymSession = {
-      userId: staffRow.id,
-      role: staffRow.role ?? 'receptionist',
-      name: staffRow.full_name ?? 'Staff',
-      phone: staffRow.phone ?? '',
+      userId: memberRow.id,
+      role: 'member',
+      name: memberRow.full_name ?? 'Member',
+      phone: memberRow.phone ?? '',
       tenantId,
+      username: memberRow.username ?? null,
     };
-    return NextResponse.json({ ok: true, session });
-  }
-
-  // 2. Members: the enrolled email is the match key.
-  const memberResult = await supabase
-    .from('members')
-    .select('id, full_name, phone, username, tenant_id')
-    .ilike('email', email)
-    .limit(1);
-
-  if (memberResult.error) {
+    const res = NextResponse.json({ ok: true, session });
+    return await attachSessionCookie(res, {
+      userId: session.userId,
+      role: session.role,
+      tenantId: session.tenantId ?? null,
+    });
+  } catch (err) {
+    if (err instanceof MissingEnvError) {
+      return NextResponse.json(
+        { ok: false, reason: 'Authentication is not configured on this server.' },
+        { status: 503 }
+      );
+    }
+    console.error('[auth/google] unexpected error:', err);
     return NextResponse.json(
       { ok: false, reason: 'Sign-in is unavailable right now. Please retry.' },
       { status: 500 }
     );
   }
-
-  const memberRow = ((memberResult.data ?? []) as unknown as MemberRow[])[0];
-  if (!memberRow) {
-    return NextResponse.json(
-      {
-        ok: false,
-        reason: `${email} is not enrolled at this gym yet. Ask the front desk to add your email, or sign in with your number.`,
-      },
-      { status: 403 }
-    );
-  }
-
-  const tenantId = isUuid(memberRow.tenant_id) ? memberRow.tenant_id : null;
-  await seedAvatar(authData.user, memberRow.id, tenantId);
-
-  const session: GymSession = {
-    userId: memberRow.id,
-    role: 'member',
-    name: memberRow.full_name ?? 'Member',
-    phone: memberRow.phone ?? '',
-    tenantId,
-    username: memberRow.username ?? null,
-  };
-  return NextResponse.json({ ok: true, session });
 }

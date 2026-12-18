@@ -1,4 +1,3 @@
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -45,18 +44,20 @@ export function writeBranchId(branchId: string | null): void {
   window.localStorage.setItem(BRANCH_KEY, branchId);
 }
 
-/** Active branches for one gym, seeded "Main Branch" first. */
+/** Active branches for one gym via authenticated API route. */
 export async function listBranches(tenantId: string | null | undefined): Promise<Branch[]> {
   if (!isUuid(tenantId)) return [];
-  const { data, error } = await supabase
-    .from('branches')
-    .select('id, name, address, phone, is_active')
-    .eq('tenant_id', tenantId)
-    .eq('is_active', true)
-    .order('created_at', { ascending: true });
-
-  if (error || !Array.isArray(data)) return [];
-  return data as Branch[];
+  try {
+    const res = await fetch(`/api/branches?tenant_id=${encodeURIComponent(tenantId)}`, {
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok?: boolean; branches?: Branch[] };
+    if (!json.ok || !Array.isArray(json.branches)) return [];
+    return json.branches.filter((b) => b.is_active !== false);
+  } catch {
+    return [];
+  }
 }
 
 /**

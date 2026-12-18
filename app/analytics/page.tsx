@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import { fetchServerSession } from '@/lib/session';
 import {
   BarChart3,
   TrendingUp,
@@ -41,62 +41,33 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     async function loadData() {
-      // 1. Members metrics
-      const { data: members } = await supabase.from('members').select('membership_end, amount_paid');
-      
-      let rev = 0;
-      let active = 0;
-      let expired = 0;
-      const now = new Date();
-
-      if (members) {
-        members.forEach((m: { amount_paid: unknown; membership_end: string }) => {
-          rev += Number(m.amount_paid) || 0;
-          if (new Date(m.membership_end) >= now) {
-            active++;
-          } else {
-            expired++;
-          }
+      try {
+        const session = await fetchServerSession();
+        if (!active) return;
+        const params = session?.tenantId
+          ? `?tenant_id=${encodeURIComponent(session.tenantId)}`
+          : '';
+        const res = await fetch(`/api/admin/analytics${params}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
         });
+        const json = (await res.json()) as { ok?: boolean; stats?: Stats };
+        if (active && res.ok && json.ok && json.stats) {
+          setStats(json.stats);
+        }
+      } catch (err) {
+        console.error('Failed to load analytics:', err);
+      } finally {
+        if (active) setLoading(false);
       }
-
-      // 2. Attendance metrics
-      const today = new Date().toISOString().split('T')[0];
-      const { data: attendances } = await supabase
-        .from('attendances')
-        .select('scanned_at, status')
-        .gte('scanned_at', `${today}T00:00:00Z`);
-
-      const rush: Record<string, number> = {
-        '6AM-9AM (Morning)': 0,
-        '9AM-12PM (Noon)': 0,
-        '4PM-7PM (Evening)': 0,
-        '7PM-10PM (Night)': 0,
-      };
-
-      if (attendances) {
-        attendances.forEach((a: { scanned_at: string }) => {
-          const hour = new Date(a.scanned_at).getHours();
-          if (hour >= 6 && hour < 9) rush['6AM-9AM (Morning)']++;
-          else if (hour >= 9 && hour < 12) rush['9AM-12PM (Noon)']++;
-          else if (hour >= 16 && hour < 19) rush['4PM-7PM (Evening)']++;
-          else if (hour >= 19 && hour < 22) rush['7PM-10PM (Night)']++;
-        });
-      }
-
-      setStats({
-        totalRevenue: rev,
-        totalMembers: members?.length || 0,
-        activeMembers: active,
-        expiredMembers: expired,
-        todayCheckins: attendances?.length || 0,
-        hourlyRush: rush,
-      });
-      setLoading(false);
     }
 
-    loadData();
+    void loadData();
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (loading) {

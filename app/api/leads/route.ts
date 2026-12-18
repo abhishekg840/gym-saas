@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, normalizePhone10, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid, normalizePhone10 } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import { isLeadStage } from '@/lib/crm';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/leads — the CRM pipeline (Module 3.1).
@@ -27,14 +28,6 @@ const MAX_EMAIL = 160;
 
 const MISSING_TENANT =
   'Missing or malformed tenant_id. Sign in again to refresh your gym scope.';
-
-/** Body/query tenant first, cookie second, hard 403 when neither is a UUID. */
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
 
 /**
  * A date that matches YYYY-MM-DD is not automatically a real day: "2026-13-45"
@@ -72,10 +65,11 @@ const PATCHABLE = [
 ] as const;
 
 export async function GET(request: Request) {
-  const tenantId = resolveTenant([new URL(request.url).searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('leads')
     .select(LEAD_COLUMNS)
     .eq('tenant_id', tenantId)
@@ -92,8 +86,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   // ---- Convert an existing lead -------------------------------------------
   if (body.action === 'convert') {
@@ -115,7 +110,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const { data, error } = await supabase.rpc('fn_lead_convert_to_member', {
+    const { data, error } = await supabaseAdmin.rpc('fn_lead_convert_to_member', {
       p_lead_id: leadId,
       p_tenant_id: tenantId,
       p_plan_id: planId,
@@ -163,7 +158,7 @@ export async function POST(request: Request) {
 
   const notes = String(body.notes ?? '').trim().slice(0, MAX_NOTES);
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('leads')
     .insert({
       tenant_id: tenantId,
@@ -188,8 +183,9 @@ export async function PATCH(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const leadId = body.lead_id ?? body.leadId;
   if (!isUuid(leadId)) return badRequest('lead_id must be a valid UUID.');
@@ -254,7 +250,7 @@ export async function PATCH(request: Request) {
     return badRequest(`Nothing to update. Send at least one of: ${PATCHABLE.join(', ')}.`);
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('leads')
     .update(patch)
     .eq('id', leadId)
@@ -277,13 +273,14 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const leadId = body.lead_id ?? body.leadId;
   if (!isUuid(leadId)) return badRequest('lead_id must be a valid UUID.');
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('leads')
     .delete()
     .eq('id', leadId)

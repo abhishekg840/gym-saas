@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, normalizePhone10, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid, normalizePhone10 } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/trainers — trainer roster plus the monthly payout report (Module 3.2).
@@ -24,13 +25,6 @@ const MISSING_TENANT =
 
 const TRAINER_COLUMNS =
   'id, name, phone, specialization, commission_rate_percent, is_active, created_at';
-
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
 
 /** Optional YYYY-MM-DD which must also be a real calendar day. */
 function parseDate(raw: unknown): { value: string | null; invalid: boolean } {
@@ -57,8 +51,9 @@ function parseCommission(raw: unknown): number | null {
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const tenantId = resolveTenant([url.searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const from = parseDate(url.searchParams.get('from'));
   if (from.invalid) return badRequest('from must be a real date formatted YYYY-MM-DD.');
@@ -67,12 +62,12 @@ export async function GET(request: Request) {
   if (to.invalid) return badRequest('to must be a real date formatted YYYY-MM-DD.');
 
   const [trainersResult, payoutResult] = await Promise.all([
-    supabase
+    supabaseAdmin
       .from('trainers')
       .select(TRAINER_COLUMNS)
       .eq('tenant_id', tenantId)
       .order('created_at', { ascending: true }),
-    supabase.rpc('fn_trainer_payout_report', {
+    supabaseAdmin.rpc('fn_trainer_payout_report', {
       p_tenant_id: tenantId,
       p_from: from.value,
       p_to: to.value,
@@ -94,8 +89,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const name = String(body.name ?? '').trim();
   if (!name) return badRequest('name is required.');
@@ -114,7 +110,7 @@ export async function POST(request: Request) {
     return badRequest('commission_rate_percent must be a number between 0 and 100.');
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('trainers')
     .insert({
       tenant_id: tenantId,
@@ -136,8 +132,9 @@ export async function PATCH(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const trainerId = body.trainer_id ?? body.trainerId;
   if (!isUuid(trainerId)) return badRequest('trainer_id must be a valid UUID.');
@@ -179,7 +176,7 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('trainers')
     .update(patch)
     .eq('id', trainerId)
@@ -200,8 +197,9 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const trainerId = body.trainer_id ?? body.trainerId;
   if (!isUuid(trainerId)) return badRequest('trainer_id must be a valid UUID.');
@@ -209,7 +207,7 @@ export async function DELETE(request: Request) {
   // pt_subscriptions cascades on delete, so removing a trainer who has ever sold
   // a package would erase their PT history and the commission owed on it. Refuse
   // and point at the reversible action instead.
-  const { count, error: countError } = await supabase
+  const { count, error: countError } = await supabaseAdmin
     .from('pt_subscriptions')
     .select('id', { count: 'exact', head: true })
     .eq('tenant_id', tenantId)
@@ -227,7 +225,7 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('trainers')
     .delete()
     .eq('id', trainerId)

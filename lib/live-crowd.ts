@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -77,71 +76,42 @@ export function useLiveCrowd(tenantId: string | null): LiveCrowd {
     setLoading(true);
 
     try {
-      const { data, error: rpcError } = await supabase.rpc('fn_gym_live_crowd', {
-        p_tenant_id: tenantId,
+      const res = await fetch(`/api/attendance/crowd?tenant_id=${encodeURIComponent(tenantId)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
       });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        crowd?: CrowdPayload;
+        error?: string;
+      };
 
       // A newer request already started; this answer is stale.
       if (id !== requestId.current) return;
 
-      if (rpcError) {
-        // Almost always "migration 0012 has not been run yet". Say so plainly
-        // instead of showing a permanent 0, which reads as "nobody is here".
-        setError(
-          /could not find the function|does not exist/i.test(rpcError.message)
-            ? 'Live occupancy needs migration 0012. Run it in the Supabase SQL Editor.'
-            : 'Could not load live occupancy.'
-        );
+      if (!res.ok || !json.ok) {
+        setError(json.error ?? 'Could not load live occupancy.');
         return;
       }
 
-      const payload = (data ?? {}) as CrowdPayload;
+      const payload = (json.crowd ?? {}) as CrowdPayload;
       setInside(Number(payload.inside ?? 0));
       setMembers(Array.isArray(payload.members) ? payload.members : []);
       setLabel(payload.label ?? 'Quiet');
       setError(null);
+    } catch {
+      if (id === requestId.current) {
+        setError('Could not load live occupancy.');
+      }
     } finally {
       if (id === requestId.current) setLoading(false);
     }
   }, [tenantId]);
 
-  // Initial load.
-  //
-  // The call is deferred through a microtask rather than invoked inline: the
-  // rule exists because a synchronous setState in an effect body forces React to
-  // re-render a second time before it has painted, which is the cascading-render
-  // pattern the lint rule protects against. Deferring to a macrotask also gives
-  // `refresh` its own render to land in first, so the number appears once instead
-  // of flashing.
   useEffect(() => {
     if (!isUuid(tenantId)) return;
     const handle = setTimeout(() => void refresh(), 0);
     return () => clearTimeout(handle);
-  }, [tenantId, refresh]);
-
-  // Realtime: a punch anywhere in this gym should move the number immediately.
-  useEffect(() => {
-    if (!isUuid(tenantId)) return;
-
-    const channel = supabase
-      .channel(`live-crowd-${tenantId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'attendances',
-          filter: `tenant_id=eq.${tenantId}`,
-        },
-        () => {
-          void refresh();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
   }, [tenantId, refresh]);
 
   // Visibility + focus: the two moments a backgrounded tab is guaranteed to have

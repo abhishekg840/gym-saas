@@ -1,4 +1,3 @@
-import { supabase } from '@/lib/supabase';
 import {
   DEFAULT_OPERATING_HOURS,
   normalizeOperatingHours,
@@ -204,11 +203,20 @@ export async function loadCompanionData(
 
   if (!memberId) return { ok: false, error: 'Sign in to see your dashboard.', data: empty };
 
-  const { data, error } = await supabase.rpc('fn_member_companion_data', {
-    p_member_id: memberId,
-  });
-
-  if (error) return { ok: false, error: errorText(error), data: empty };
+  let data: unknown = null;
+  try {
+    const res = await fetch(
+      `/api/member/companion?member_id=${encodeURIComponent(memberId)}`,
+      { credentials: 'same-origin', cache: 'no-store' }
+    );
+    const json = (await res.json()) as { ok?: boolean; data?: unknown; error?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error ?? 'Could not load your dashboard.', data: empty };
+    }
+    data = json.data;
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.', data: empty };
+  }
 
   const payload = asRecord(data);
   const memberRow = asRecord(payload.member);
@@ -315,12 +323,18 @@ export async function logWeight(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!Number.isFinite(weightKg)) return { ok: false, error: 'Enter your weight in kilograms.' };
 
-  const { error } = await supabase.rpc('fn_member_log_weight', {
-    p_member_id: memberId,
-    p_weight_kg: weightKg,
-  });
-
-  return error ? { ok: false, error: errorText(error) } : { ok: true };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'log_weight', member_id: memberId, weight_kg: weightKg }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    return res.ok && json.ok ? { ok: true } : { ok: false, error: json.error ?? 'Could not log weight.' };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 
 export async function logWorkout(input: {
@@ -337,16 +351,26 @@ export async function logWorkout(input: {
     return { ok: false, error: 'Enter how many reps you did.' };
   }
 
-  const { error } = await supabase.rpc('fn_member_log_workout', {
-    p_member_id: input.memberId,
-    p_split: input.split,
-    p_exercise: exercise,
-    p_sets: input.sets,
-    p_reps: input.reps,
-    p_weight_used: input.weightUsed,
-  });
-
-  return error ? { ok: false, error: errorText(error) } : { ok: true };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'log_workout',
+        member_id: input.memberId,
+        split: input.split,
+        exercise,
+        sets: input.sets,
+        reps: input.reps,
+        weight_used: input.weightUsed,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    return res.ok && json.ok ? { ok: true } : { ok: false, error: json.error ?? 'Could not log workout.' };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 
 /**
@@ -366,14 +390,21 @@ export async function setUsername(
     };
   }
 
-  const { data, error } = await supabase.rpc('fn_member_set_username', {
-    p_member_id: memberId,
-    p_username: clean,
-  });
-
-  if (error) return { ok: false, error: errorText(error) };
-
-  return { ok: true, username: str(asRecord(data).username, clean) };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set_username', member_id: memberId, username: clean }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string; username?: string };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error ?? 'Could not update handle.' };
+    }
+    return { ok: true, username: json.username ?? clean };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 
 export async function reserveProduct(
@@ -381,27 +412,50 @@ export async function reserveProduct(
   productId: string,
   quantity = 1
 ): Promise<{ ok: boolean; error?: string; merged?: boolean }> {
-  const { data, error } = await supabase.rpc('fn_member_reserve_product', {
-    p_member_id: memberId,
-    p_product_id: productId,
-    p_quantity: quantity,
-  });
-
-  if (error) return { ok: false, error: errorText(error) };
-
-  return { ok: true, merged: Boolean(asRecord(data).merged) };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'reserve_product',
+        member_id: memberId,
+        product_id: productId,
+        quantity,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string; merged?: boolean };
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error ?? 'Could not reserve product.' };
+    }
+    return { ok: true, merged: Boolean(json.merged) };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 
 export async function cancelReservation(
   memberId: string,
   reservationId: string
 ): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await supabase.rpc('fn_member_cancel_reservation', {
-    p_member_id: memberId,
-    p_reservation_id: reservationId,
-  });
-
-  return error ? { ok: false, error: errorText(error) } : { ok: true };
+  try {
+    const res = await fetch('/api/member/companion', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'cancel_reservation',
+        member_id: memberId,
+        reservation_id: reservationId,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; error?: string };
+    return res.ok && json.ok
+      ? { ok: true }
+      : { ok: false, error: json.error ?? 'Could not cancel reservation.' };
+  } catch {
+    return { ok: false, error: 'The gym server did not answer.' };
+  }
 }
 /** What the Health tab draws: the newest reading and the change against the
  *  one before it, which is the only number most members actually care about. */

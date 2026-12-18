@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { clearSessionCookie } from '@/lib/auth-session';
 
 /**
  * POST /api/auth/signout
@@ -41,8 +42,8 @@ export async function POST() {
     response.headers.append('Set-Cookie', `${name}=; ${attrs}`);
   }
 
-  // The app's own tenant cookie, written by lib/session.ts.
-  response.headers.append('Set-Cookie', `forgeos_tenant=; ${attrs}`);
+  // The app's own tenant cookie and signed HttpOnly session cookie.
+  clearSessionCookie(response);
 
   return response;
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { sendWhatsAppNotification, waMessages } from '@/lib/whatsapp';
 import { cronUnauthorized, isCronAuthorized } from '@/lib/cron-auth';
 
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
     // Map lookup per member. The UPI VPA is per-tenant now (P0-4): a gym that
     // never configured one gets the neutral "renew at the front desk" copy
     // rather than somebody else's payment QR.
-    const { data: tenants } = await supabase.from('tenants').select('id, name, upi_id');
+    const { data: tenants } = await supabaseAdmin.from('tenants').select('id, name, upi_id');
     const gyms = new Map<string, { name: string; upiId: string | null }>(
       (tenants ?? []).map((tenant: { id: string; name: unknown; upi_id: unknown }) => [
         tenant.id as string,
@@ -56,7 +56,7 @@ export async function GET(request: Request) {
     );
 
     const loadExpiring = async (dateStr: string) => {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('members')
         .select('id, full_name, phone, membership_end, amount_paid, tenant_id')
         .eq('membership_end', dateStr);
@@ -104,14 +104,14 @@ export async function GET(request: Request) {
     const fiveDaysAgo = new Date();
     fiveDaysAgo.setDate(today.getDate() - 5);
 
-    const { data: activeMembers } = await supabase
+    const { data: activeMembers } = await supabaseAdmin
       .from('members')
       .select('id, full_name, phone, tenant_id')
       .gte('membership_end', todayStr);
 
     if (activeMembers) {
       for (const member of activeMembers) {
-        const { data: recentAttendance } = await supabase
+        const { data: recentAttendance } = await supabaseAdmin
           .from('attendances')
           .select('scanned_at')
           .eq('member_id', member.id)

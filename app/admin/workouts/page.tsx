@@ -20,8 +20,7 @@ import {
   Send,
   Timer
 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, type GymSession } from '@/lib/session';
 import { useFeatureFlags } from '@/lib/use-feature-flags';
 import FeatureLockedScreen from '@/components/feature-locked-screen';
 
@@ -76,12 +75,18 @@ export default function AdminWorkoutsPage() {
   const [saveBusy, setSaveBusy] = useState(false);
 
   useEffect(() => {
-    const s = readSession();
-    if (!s) {
-      router.push('/login');
-      return;
-    }
-    setSession(s);
+    let active = true;
+    void fetchServerSession().then((s) => {
+      if (!active) return;
+      if (!s) {
+        router.push('/login');
+        return;
+      }
+      setSession(s);
+    });
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   const tenantId = session?.tenantId;
@@ -90,22 +95,21 @@ export default function AdminWorkoutsPage() {
     if (!tenantId) return;
     setLoading(true);
     try {
-      // 1. Load workout plans
-      const pRes = await fetch(`/api/admin/workouts?tenant_id=${tenantId}`);
-      const pData = await pRes.json();
+      const [pRes, mRes] = await Promise.all([
+        fetch(`/api/admin/workouts?tenant_id=${encodeURIComponent(tenantId)}`, {
+          credentials: 'same-origin',
+        }),
+        fetch(`/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}&mode=options&status=active`, {
+          credentials: 'same-origin',
+        }),
+      ]);
+      const [pData, mData] = await Promise.all([pRes.json(), mRes.json()]);
       if (pData.ok) {
         setPlans(pData.plans ?? []);
       }
-
-      // 2. Load members for assignment
-      const { data: mData } = await supabase
-        .from('members')
-        .select('id, full_name, phone')
-        .eq('tenant_id', tenantId)
-        .eq('status', 'active')
-        .limit(100);
-
-      setMembers((mData ?? []) as MemberOption[]);
+      if (mData.ok) {
+        setMembers((mData.members ?? []) as MemberOption[]);
+      }
     } catch (err) {
       console.error(err);
     } finally {

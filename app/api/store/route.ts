@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import { isProductCategory, type Order, type OrderLine } from '@/lib/crm';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/store — inventory and sales history (Module 3.4).
@@ -52,13 +53,6 @@ function parseImageUrl(
   return { ok: true, value };
 }
 
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
-
 /** Money as a number, rounded to paise. null = unusable input. */
 function parseMoney(raw: unknown): number | null {
   const value = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
@@ -75,15 +69,19 @@ function parseUnits(raw: unknown, max = MAX_UNITS): number | null {
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const tenantId = resolveTenant([url.searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(
+    request,
+    [url.searchParams.get('tenant_id')],
+    ['owner', 'receptionist', 'member', 'super_admin']
+  );
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
-  // The till sees the last few sales; the parameter is clamped so a hand-written
-  // ?orders=100000 cannot turn this endpoint into a full-table dump.
-  const requested = Number(url.searchParams.get('orders') ?? 25);
+  // The till sees the last few sales; members only see products (never orders).
+  const requested = auth.session.role === 'member' ? 0 : Number(url.searchParams.get('orders') ?? 25);
   const orderLimit = Number.isInteger(requested) ? Math.min(Math.max(requested, 0), 100) : 25;
 
-  const productsPromise = supabase
+  const productsPromise = supabaseAdmin
     .from('products')
     .select(PRODUCT_COLUMNS)
     .eq('tenant_id', tenantId)
@@ -92,7 +90,7 @@ export async function GET(request: Request) {
 
   const ordersPromise =
     orderLimit > 0
-      ? supabase
+      ? supabaseAdmin
           .from('orders')
           .select('id, member_id, total_amount, payment_method, items, created_at, members(full_name)')
           .eq('tenant_id', tenantId)
@@ -139,8 +137,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const name = String(body.name ?? '').trim();
   if (!name) return badRequest('name is required.');
@@ -175,7 +174,7 @@ export async function POST(request: Request) {
   const imageUrl = parseImageUrl(body.image_url ?? body.imageUrl);
   if (!imageUrl.ok) return badRequest(imageUrl.error);
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('products')
     .insert({
       tenant_id: tenantId,
@@ -200,8 +199,9 @@ export async function PATCH(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const productId = body.product_id ?? body.productId;
   if (!isUuid(productId)) return badRequest('product_id must be a valid UUID.');
@@ -278,7 +278,7 @@ export async function PATCH(request: Request) {
   }
 
   if (hasDelta) {
-    const { data: row, error: readError } = await supabase
+    const { data: row, error: readError } = await supabaseAdmin
       .from('products')
       .select('stock_quantity')
       .eq('id', productId)
@@ -299,7 +299,7 @@ export async function PATCH(request: Request) {
     patch.stock_quantity = next;
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('products')
     .update(patch)
     .eq('id', productId)
@@ -320,15 +320,16 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const productId = body.product_id ?? body.productId;
   if (!isUuid(productId)) return badRequest('product_id must be a valid UUID.');
 
   // Safe to remove: a past sale keeps its own name/price snapshot inside
   // orders.items, so deleting a catalogue entry cannot rewrite a receipt.
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from('products')
     .delete()
     .eq('id', productId)

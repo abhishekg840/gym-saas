@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 import type { HardwareDevice } from '@/lib/hardware';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/hardware/fingerprint — the desk half of R307 enrollment (Phase 17).
@@ -18,14 +19,6 @@ import type { HardwareDevice } from '@/lib/hardware';
  * the session cookie (or an explicit tenant_id), and the SQL re-resolves the
  * gym from the member row so a tampered body cannot target another gym.
  */
-
-/** Body/query tenant first, cookie second, hard 403 when neither is a UUID. */
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
-}
 
 /** The columns the modal needs, already narrowed to fingerprint readers. */
 interface FingerprintTerminalRow {
@@ -53,7 +46,7 @@ type TerminalList =
  * both are narrowed here.
  */
 async function listFingerprintTerminals(tenantId: string): Promise<TerminalList> {
-  const { data, error } = await supabase.rpc('fn_hardware_list', { p_tenant_id: tenantId });
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_list', { p_tenant_id: tenantId });
 
   if (error) {
     return {
@@ -88,18 +81,14 @@ async function listFingerprintTerminals(tenantId: string): Promise<TerminalList>
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const tenantId = resolveTenant([url.searchParams.get('tenant_id')], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [url.searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const jobToken = url.searchParams.get('job_token');
 
   // The live job, if any. A null job is the normal "nothing running" answer.
-  const { data: job, error: jobError } = await supabase.rpc(
+  const { data: job, error: jobError } = await supabaseAdmin.rpc(
     'fn_hardware_enrollment_job_state',
     { p_tenant_id: tenantId, p_job_token: jobToken }
   );
@@ -128,13 +117,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const memberId = body.member_id ?? body.memberId;
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
@@ -163,7 +148,7 @@ export async function POST(request: Request) {
     deviceId = chosen.id;
   }
 
-  const { data, error } = await supabase.rpc('fn_hardware_create_enrollment_job', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_create_enrollment_job', {
     p_member_id: memberId,
     p_device_id: deviceId,
     p_delete_old: deleteOld,
@@ -183,13 +168,9 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const jobToken = body.job_token ?? body.jobToken;
   if (typeof jobToken !== 'string' || jobToken.trim() === '') {
@@ -198,7 +179,7 @@ export async function DELETE(request: Request) {
 
   // Cancelling really does release the slot, so the next member is not pushed to
   // a higher slot for an enrollment nobody finished.
-  const { data, error } = await supabase.rpc('fn_hardware_cancel_enrollment', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_cancel_enrollment', {
     p_tenant_id: tenantId,
     p_job_token: jobToken.trim(),
   });
@@ -224,13 +205,9 @@ export async function PATCH(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) {
-    return badRequest(
-      'Missing or malformed tenant_id. Sign in again to refresh your gym scope.',
-      403
-    );
-  }
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const memberId = body.member_id ?? body.memberId;
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
@@ -241,7 +218,7 @@ export async function PATCH(request: Request) {
 
   // The gym is re-derived from the member row inside SQL, so this tenant only
   // narrows the lookup; it can never widen it to another gym's member.
-  const { data, error } = await supabase.rpc('fn_hardware_unlink_fingerprint', {
+  const { data, error } = await supabaseAdmin.rpc('fn_hardware_unlink_fingerprint', {
     p_tenant_id: tenantId,
     p_member_id: memberId,
     p_device_id: deviceId,

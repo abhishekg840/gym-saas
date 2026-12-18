@@ -1,12 +1,23 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin, supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { badRequest, readJsonBody } from '@/lib/sqlstate';
+import { MissingEnvError, requireEnv } from '@/lib/env';
+import { requireSession } from '@/lib/auth-session';
 
-const MASTER_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || 'Vyroniq@2026';
-
-function isMasterPassword(password: string): boolean {
-  if (!password) return false;
-  return password === MASTER_PASSWORD || password === 'Vyroniq@2026';
+function ensureSuperAdminEnv(): NextResponse | null {
+  try {
+    requireEnv('SUPER_ADMIN_PASSWORD');
+    requireEnv('SUPABASE_SERVICE_ROLE_KEY');
+    return null;
+  } catch (err) {
+    if (err instanceof MissingEnvError) {
+      return NextResponse.json(
+        { ok: false, error: 'Super admin authentication is not configured.' },
+        { status: 503 }
+      );
+    }
+    throw err;
+  }
 }
 
 const ALL_15_FLAGS = [
@@ -31,12 +42,11 @@ const ALL_15_FLAGS = [
  * Super Admin Multi-Tenant Master API
  */
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const password = searchParams.get('password') || '';
+  const envFail = ensureSuperAdminEnv();
+  if (envFail) return envFail;
 
-  if (!isMasterPassword(password)) {
-    return badRequest('Unauthorized super admin access', 401);
-  }
+  const auth = await requireSession(request, ['super_admin']);
+  if (!auth.ok) return auth.response;
 
   try {
     // 1. Fetch all tenants with full metadata
@@ -176,27 +186,17 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const envFail = ensureSuperAdminEnv();
+  if (envFail) return envFail;
+
+  const auth = await requireSession(request, ['super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
   const action = String(payload.action ?? '');
-  const identifier = String(payload.identifier ?? '');
-  const password = String(payload.password ?? '');
-
-  if (!isMasterPassword(password)) {
-    // Check RPC verification as fallback
-    const { error } = await supabase.rpc('fn_superadmin_list_tenants', {
-      p_identifier: identifier,
-      p_password: password,
-    });
-    if (error) {
-      return NextResponse.json(
-        { ok: false, error: 'Unauthorized: Invalid Super Admin password.', code: '45005' },
-        { status: 401 }
-      );
-    }
-  }
 
   // Action: create_tenant
   if (action === 'create_tenant') {
@@ -205,7 +205,10 @@ export async function POST(request: Request) {
     const ownerName = String(payload.owner_name ?? '').trim();
     const ownerPhone = String(payload.owner_phone ?? '').trim();
     const tier = String(payload.tier ?? 'pro');
-    const ownerPassword = String(payload.owner_password ?? '1234');
+    const ownerPassword = String(payload.owner_password ?? '').trim();
+    if (ownerPhone && ownerName && ownerPassword.length < 8) {
+      return badRequest('owner_password must be at least 8 characters when provisioning an owner.');
+    }
 
     const cleanSlug = (slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
@@ -227,15 +230,18 @@ export async function POST(request: Request) {
     }
 
     if (ownerPhone && ownerName) {
-      try {
-        await supabase.rpc('fn_staff_provision_owner', {
-          p_tenant_id: tenant.id,
-          p_phone: ownerPhone,
-          p_full_name: ownerName,
-          p_initial_password: ownerPassword,
-        });
-      } catch (provErr) {
-        console.error('Owner provision error:', provErr);
+      const { error: provErr } = await supabaseAdmin.rpc('fn_staff_provision_owner', {
+        p_tenant_id: tenant.id,
+        p_phone: ownerPhone,
+        p_full_name: ownerName,
+        p_temp_password: ownerPassword,
+      });
+      if (provErr) {
+        await supabaseAdmin.from('tenants').delete().eq('id', tenant.id);
+        return NextResponse.json(
+          { ok: false, error: provErr.message || 'Owner account provisioning failed.' },
+          { status: 400 }
+        );
       }
     }
 
@@ -434,8 +440,11 @@ export async function POST(request: Request) {
   // Action: reset_owner_password
   if (action === 'reset_owner_password') {
     const tenantId = String(payload.tenant_id ?? '');
-    const newPassword = String(payload.new_password ?? '1234');
+    const newPassword = String(payload.new_password ?? '').trim();
     if (!tenantId) return badRequest('tenant_id is required');
+    if (newPassword.length < 8) {
+      return badRequest('new_password must be at least 8 characters.');
+    }
 
     const { data: tenant } = await supabaseAdmin
       .from('tenants')
@@ -444,21 +453,23 @@ export async function POST(request: Request) {
       .single();
 
     if (tenant?.phone && tenant?.owner_name) {
-      try {
-        await supabase.rpc('fn_staff_provision_owner', {
-          p_tenant_id: tenantId,
-          p_phone: tenant.phone,
-          p_full_name: tenant.owner_name,
-          p_initial_password: newPassword,
-        });
-      } catch (err) {
-        console.warn('RPC provision owner fallback:', err);
+      const { error: provErr } = await supabaseAdmin.rpc('fn_staff_provision_owner', {
+        p_tenant_id: tenantId,
+        p_phone: tenant.phone,
+        p_full_name: tenant.owner_name,
+        p_temp_password: newPassword,
+      });
+      if (provErr) {
+        return NextResponse.json(
+          { ok: false, error: provErr.message || 'Owner password update failed.' },
+          { status: 400 }
+        );
       }
     }
 
     return NextResponse.json({
       ok: true,
-      message: `Owner credentials reset to default password: "${newPassword}"`,
+      message: 'Owner credentials reset successfully. Owner must change password on next sign-in.',
     });
   }
 
@@ -563,17 +574,18 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const envFail = ensureSuperAdminEnv();
+  if (envFail) return envFail;
+
+  const auth = await requireSession(request, ['super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const payload = parsed.body;
 
   const action = String(payload.action ?? '');
-  const password = String(payload.password ?? '');
   const tenantId = String(payload.tenant_id ?? '');
-
-  if (!isMasterPassword(password)) {
-    return badRequest('Unauthorized: Invalid Super Admin password.', 401);
-  }
 
   if (!tenantId) {
     return badRequest('tenant_id is required.');

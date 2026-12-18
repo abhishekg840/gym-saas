@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * POST /api/auth/issue-temp-password — desk recovery (Phase 13).
@@ -30,6 +31,9 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
  * forced to replace it at their next sign-in.
  */
 export async function POST(request: Request) {
+  const auth = await requireSession(request, ['owner', 'super_admin']);
+  if (!auth.ok) return auth.response;
+
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
@@ -55,7 +59,7 @@ export async function POST(request: Request) {
     return badRequest('Keep the temporary password under 72 characters.');
   }
 
-  const { data, error } = await supabase.rpc('fn_member_issue_temp_password', {
+  const { data, error } = await supabaseAdmin.rpc('fn_member_issue_temp_password', {
     p_owner_identifier: ownerIdentifier,
     p_owner_password: ownerPassword,
     p_member_id: memberId,

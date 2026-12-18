@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { requireSession } from '@/lib/auth-session';
 
 /**
  * /api/member/account — the member's own identity and security settings.
@@ -59,25 +60,81 @@ function parseDate(raw: unknown): { value: string | null } | null {
   return { value: text };
 }
 
+async function authorizeMemberAccess(
+  request: Request,
+  requestedMemberId: unknown
+): Promise<{ ok: true; memberId: string } | { ok: false; response: Response }> {
+  const auth = await requireSession(request, ['member', 'owner', 'receptionist', 'super_admin']);
+  if (!auth.ok) return auth;
+
+  const targetId = isUuid(requestedMemberId)
+    ? requestedMemberId
+    : auth.session.role === 'member'
+      ? auth.session.userId
+      : null;
+
+  if (!targetId) {
+    return { ok: false, response: badRequest('member_id must be a valid UUID.') };
+  }
+
+  if (auth.session.role === 'member') {
+    if (targetId !== auth.session.userId) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { ok: false, error: 'Forbidden: cannot access another member account.' },
+          { status: 403 }
+        ),
+      };
+    }
+    return { ok: true, memberId: targetId };
+  }
+
+  if (auth.session.role !== 'super_admin') {
+    const { data: row } = await supabaseAdmin
+      .from('members')
+      .select('tenant_id')
+      .eq('id', targetId)
+      .maybeSingle();
+    if (!row || row.tenant_id !== auth.session.tenantId) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { ok: false, error: 'Forbidden: member does not belong to your gym.' },
+          { status: 403 }
+        ),
+      };
+    }
+  }
+
+  return { ok: true, memberId: targetId };
+}
+
 export async function GET(request: Request) {
-  let body: Record<string, unknown>;
+  const url = new URL(request.url);
+  let body: Record<string, unknown> = {};
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const text = await request.text();
+    if (text) body = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return badRequest('Request body must be valid JSON.');
   }
 
-  const memberId = body.member_id ?? body.memberId;
-  if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
+  const access = await authorizeMemberAccess(
+    request,
+    url.searchParams.get('member_id') ?? body.member_id ?? body.memberId
+  );
+  if (!access.ok) return access.response;
+  const memberId = access.memberId;
 
-  const { data, error } = await supabase.rpc('fn_member_security_state', {
+  const { data, error } = await supabaseAdmin.rpc('fn_member_security_state', {
     p_member_id: memberId,
   });
   if (error) return databaseError(error, 'Could not load your account state.');
 
   const state = (data ?? {}) as { password_setup_completed?: boolean; has_email?: boolean };
 
-  const { data: profile, error: profileError } = await supabase
+  const { data: profile, error: profileError } = await supabaseAdmin
     .from('profiles')
     .select('display_name, emergency_phone, gender, date_of_birth, username_changed_at')
     .eq('user_id', memberId)
@@ -87,8 +144,6 @@ export async function GET(request: Request) {
     ok: true,
     password_setup_completed: Boolean(state.password_setup_completed),
     has_email: Boolean(state.has_email),
-    // A missing profile row is normal (nobody has edited it yet), so it is an
-    // empty object rather than an error.
     profile: profileError ? null : profile ?? null,
   });
 }
@@ -98,8 +153,9 @@ export async function POST(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const memberId = body.member_id ?? body.memberId;
-  if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
+  const access = await authorizeMemberAccess(request, body.member_id ?? body.memberId);
+  if (!access.ok) return access.response;
+  const memberId = access.memberId;
 
   const action = String(body.action ?? 'update_profile');
 
@@ -110,23 +166,9 @@ export async function POST(request: Request) {
     const check = checkPassword(password, confirm);
     if (!check.ok) return badRequest(check.error ?? 'That password will not work.');
 
-    // PHASE 13 — this branch used to call supabase.auth.updateUser(), which
-    // REQUIRES a Supabase Auth session. A desk-enrolled member has no auth.users
-    // row, so it could never succeed, and the route answered with a hardcoded
-    // 409 telling the member there was "no password to set here". That dead end
-    // is what blocked them on the setup screen.
-    //
-    // The credential now lives in Postgres as a bcrypt hash, written by
-    // fn_member_set_password. No auth session is needed, and no service_role key
-    // is introduced.
-    //
-    // `current_password` is forwarded when supplied. fn_member_set_password
-    // requires it for anyone who already has a password and allows it to be
-    // absent only for a first-time set — so this cannot silently overwrite a
-    // credential that already exists.
     const currentPassword = body.current_password ?? body.currentPassword;
 
-    const { data, error } = await supabase.rpc('fn_member_set_password', {
+    const { data, error } = await supabaseAdmin.rpc('fn_member_set_password', {
       p_member_id: memberId,
       p_current_password: currentPassword == null ? null : String(currentPassword),
       p_new_password: password,
@@ -146,14 +188,11 @@ export async function POST(request: Request) {
   }
 
   if (action === 'change_username') {
-    // The 30-day cooldown and the ^[a-z0-9._]{3,20}$ rule both live in
-    // fn_member_set_username. Only a cheap emptiness check happens here, so the
-    // server stays the single authority on what a handle may be.
     if (!String(body.username ?? body.handle ?? '').trim()) {
       return badRequest('Type the handle you want first.');
     }
 
-    const { data, error } = await supabase.rpc('fn_member_set_username', {
+    const { data, error } = await supabaseAdmin.rpc('fn_member_set_username', {
       p_member_id: memberId,
       p_username: String(body.username ?? body.handle ?? ''),
     });
@@ -168,8 +207,6 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       username: result.username ?? null,
-      // A no-op re-submit is a success with changed=false: it does NOT burn the
-      // cooldown clock, and reporting it as an error would be a lie.
       changed: result.changed ?? false,
       next_change_available: result.next_change_available ?? null,
     });
@@ -179,7 +216,7 @@ export async function POST(request: Request) {
     const dob = parseDate(body.date_of_birth ?? body.dateOfBirth);
     if (!dob) return badRequest('Date of birth must be a real date (YYYY-MM-DD).');
 
-    const { data, error } = await supabase.rpc('fn_member_profile_update', {
+    const { data, error } = await supabaseAdmin.rpc('fn_member_profile_update', {
       p_member_id: memberId,
       p_display_name: body.display_name ?? body.displayName ?? null,
       p_emergency_phone: body.emergency_phone ?? body.emergencyPhone ?? null,

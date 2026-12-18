@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readSession, type GymSession } from '@/lib/session';
+import { fetchServerSession, isUuid, type GymSession } from '@/lib/session';
 import {
   PAYMENT_METHODS,
   PRODUCT_CATEGORIES,
@@ -210,46 +209,48 @@ export default function GymStorePage() {
   }, []);
 
   useEffect(() => {
-    const parsed = readSession();
-    if (!parsed) {
-      router.push('/login');
-      return;
-    }
+    let active = true;
+    void fetchServerSession().then((parsed) => {
+      if (!active) return;
+      if (!parsed) {
+        router.push('/login');
+        return;
+      }
 
-    // localStorage only exists in the browser, so the session can only arrive
-    // after hydration. This setState is the whole point of the effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSession(parsed);
+      setSession(parsed);
 
-    if (!isUuid(parsed.tenantId)) {
-      setNotice('No gym is linked to this session. Sign in again to load the store.');
-      setNoticeKind('bad');
-      setLoading(false);
-      return;
-    }
+      if (!isUuid(parsed.tenantId)) {
+        setNotice('No gym is linked to this session. Sign in again to load the store.');
+        setNoticeKind('bad');
+        setLoading(false);
+        return;
+      }
 
-    loadAll(parsed.tenantId ?? null);
-    loadSales(parsed.tenantId ?? null);
-    loadPickups(parsed.tenantId ?? null);
+      loadAll(parsed.tenantId ?? null);
+      loadSales(parsed.tenantId ?? null);
+      loadPickups(parsed.tenantId ?? null);
+    });
+    return () => {
+      active = false;
+    };
   }, [router, loadAll, loadSales, loadPickups]);
 
-  // The till can attach a sale to a member. This read goes straight to
-  // PostgREST like the dashboard's member table; the sale itself is written by
-  // fn_store_checkout so stock can never be double-sold.
   useEffect(() => {
     if (!tenantId) return;
 
     let cancelled = false;
     (async () => {
-      const { data } = await supabase
-        .from('members')
-        .select('id, full_name, phone, status')
-        .eq('tenant_id', tenantId)
-        .order('full_name', { ascending: true })
-        .limit(1000);
-
-      if (cancelled || !data) return;
-      setMembers(data as MemberOption[]);
+      try {
+        const res = await fetch(
+          `/api/admin/members?tenant_id=${encodeURIComponent(tenantId)}&mode=options`,
+          { credentials: 'same-origin', cache: 'no-store' }
+        );
+        const json = (await res.json()) as { ok?: boolean; members?: MemberOption[] };
+        if (cancelled || !res.ok || !json.ok || !json.members) return;
+        setMembers(json.members);
+      } catch {
+        /* non-fatal */
+      }
     })();
 
     return () => {
@@ -492,9 +493,14 @@ export default function GymStorePage() {
       return;
     }
 
+    if (!session?.tenantId || !isUuid(session.tenantId)) {
+      flash('Sign in again to upload product images.', 'bad');
+      return;
+    }
+
     // Editing reuses one slot per product; a brand-new product parks the file
     // under a draft folder until Save gives it a real row.
-    const path = `${productFormId || 'draft'}/${Date.now()}-${imageFileName(file.name)}`;
+    const path = `tenant_${session.tenantId}/${productFormId || 'draft'}/${Date.now()}-${imageFileName(file.name)}`;
 
     setUploadingImage(true);
     const result = await uploadImage(PRODUCT_IMAGE_BUCKET, path, file);

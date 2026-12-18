@@ -27,20 +27,17 @@ export type { PassTokenClaims };
  * never by client components.
  */
 
-const DEV_ONLY_KEY = 'vyroniq-dev-pass-key-do-not-use-in-production';
+import { MissingEnvError, requireEnv } from '@/lib/env';
 
 export type PassSigningKey = string | null;
 
 export function passSigningKey(): PassSigningKey {
-  const authSecret = process.env.AUTH_SECRET?.trim();
-  if (authSecret) return authSecret;
-
-  const jwtSecret = process.env.SUPABASE_JWT_SECRET?.trim();
-  if (jwtSecret) return jwtSecret;
-
-  if (process.env.NODE_ENV === 'development') return DEV_ONLY_KEY;
-
-  return null;
+  try {
+    return requireEnv('AUTH_SECRET');
+  } catch (err) {
+    if (err instanceof MissingEnvError) return null;
+    throw err;
+  }
 }
 
 function hmacBase64Url(key: string, payload: string): string {

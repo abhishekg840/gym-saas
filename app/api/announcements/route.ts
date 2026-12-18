@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * /api/announcements — the owner's notice board (Module 4.1.3).
@@ -23,16 +24,21 @@ import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
 const MISSING_TENANT =
   'Missing or malformed tenant_id. Sign in again to refresh your gym scope.';
 
-function resolveTenant(candidates: Array<unknown>, request: Request): string | null {
-  for (const candidate of candidates) {
-    if (isUuid(candidate)) return candidate;
-  }
-  return readTenantCookie(request);
+export async function GET(request: Request) {
+  const auth = await authorizeTenant(request, [new URL(request.url).searchParams.get('tenant_id')]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
+
+  const { data, error } = await supabaseAdmin.rpc('fn_announcements_admin_list', {
+    p_tenant_id: tenantId,
+  });
+  if (error) return databaseError(error, 'Could not load announcements.');
+
+  return NextResponse.json({ ok: true, announcements: Array.isArray(data) ? data : [] });
 }
 
 const NOTICE_TYPES = ['general', 'alert', 'event', 'maintenance', 'offer'] as const;
 
-/** ISO timestamp or null. An empty string from a date input means "no expiry". */
 function parseExpiry(raw: unknown): { value: string | null } | null {
   if (raw === null || raw === undefined || raw === '') return { value: null };
   const date = new Date(String(raw));
@@ -46,25 +52,14 @@ function asBool(raw: unknown, fallback: boolean): boolean {
   return String(raw) === 'true';
 }
 
-export async function GET(request: Request) {
-  const tenantId = resolveTenant([new URL(request.url).searchParams.get('tenant_id')], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
-
-  const { data, error } = await supabase.rpc('fn_announcements_admin_list', {
-    p_tenant_id: tenantId,
-  });
-  if (error) return databaseError(error, 'Could not load announcements.');
-
-  return NextResponse.json({ ok: true, announcements: Array.isArray(data) ? data : [] });
-}
-
 export async function POST(request: Request) {
   const parsed = await readJsonBody(request);
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   // Either a whole notice, or the fields nested under `notice`. Accepting both
   // keeps the route usable from a plain form post and from the JSON client.
@@ -88,7 +83,7 @@ export async function POST(request: Request) {
   const expires = parseExpiry(source.expires_at ?? source.expiresAt);
   if (!expires) return badRequest('That expiry date could not be read.');
 
-  const { data, error } = await supabase.rpc('fn_announcements_upsert', {
+  const { data, error } = await supabaseAdmin.rpc('fn_announcements_upsert', {
     p_tenant_id: tenantId,
     p_id: noticeId,
     p_title: title,
@@ -108,13 +103,14 @@ export async function DELETE(request: Request) {
   if ('response' in parsed) return parsed.response;
   const body = parsed.body;
 
-  const tenantId = resolveTenant([body.tenant_id, body.tenantId], request);
-  if (!tenantId) return badRequest(MISSING_TENANT, 403);
+  const auth = await authorizeTenant(request, [body.tenant_id, body.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   const noticeId = body.notice_id ?? body.noticeId ?? body.id;
   if (!isUuid(noticeId)) return badRequest('notice_id must be a valid UUID.');
 
-  const { error } = await supabase.rpc('fn_announcements_delete', {
+  const { error } = await supabaseAdmin.rpc('fn_announcements_delete', {
     p_tenant_id: tenantId,
     p_id: noticeId,
   });

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
-import { isUuid, normalizePhone10, readTenantCookie } from '@/lib/session';
+import { supabaseAdmin } from '@/lib/supabase';
+import { isUuid, normalizePhone10 } from '@/lib/session';
+import { authorizeTenant } from '@/lib/auth-session';
 
 /**
  * POST /api/membership/actions
@@ -48,12 +49,9 @@ export async function POST(request: Request) {
   const memberId = String(payload.member_id ?? '');
   if (!isUuid(memberId)) return bad('member_id must be a valid UUID.');
 
-  // Prefer the explicit body value, fall back to the tenant cookie. Never fall
-  // back to "no filter": a missing tenant is a hard 403.
-  const tenantId = String(payload.tenant_id ?? '') || readTenantCookie(request);
-  if (!tenantId || !isUuid(tenantId)) {
-    return bad('Missing or malformed tenant_id. Sign in again to refresh your gym scope.', 403);
-  }
+  const auth = await authorizeTenant(request, [payload.tenant_id, payload.tenantId]);
+  if (!auth.ok) return auth.response;
+  const tenantId = auth.tenantId;
 
   /**
    * Dates arrive as optional YYYY-MM-DD strings. Returns { value, invalid } so a
@@ -89,7 +87,7 @@ export async function POST(request: Request) {
     if (action === 'freeze') {
       const start = optionalDate('start_date');
       if (start.invalid) return bad('start_date must be formatted YYYY-MM-DD.');
-      result = await supabase.rpc('fn_freeze_membership', {
+      result = await supabaseAdmin.rpc('fn_freeze_membership', {
         p_member_id: memberId,
         p_tenant_id: tenantId,
         p_start_date: start.value,
@@ -97,7 +95,7 @@ export async function POST(request: Request) {
     } else if (action === 'unfreeze') {
       const end = optionalDate('end_date');
       if (end.invalid) return bad('end_date must be formatted YYYY-MM-DD.');
-      result = await supabase.rpc('fn_unfreeze_membership', {
+      result = await supabaseAdmin.rpc('fn_unfreeze_membership', {
         p_member_id: memberId,
         p_tenant_id: tenantId,
         p_end_date: end.value,
@@ -115,7 +113,7 @@ export async function POST(request: Request) {
       const rawPlan = payload.to_plan_id;
       const toPlanId = typeof rawPlan === 'string' && isUuid(rawPlan) ? rawPlan : null;
 
-      result = await supabase.rpc('fn_transfer_membership', {
+      result = await supabaseAdmin.rpc('fn_transfer_membership', {
         p_member_id: memberId,
         p_tenant_id: tenantId,
         p_to_name: toName,

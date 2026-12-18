@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 
 /**
@@ -169,10 +168,10 @@ export function useTapToEnroll(
           // clear-on-arm still cover a dropped call. An RPC rather than a
           // direct .update(): hardware_devices is revoked from anon and this
           // client IS the anon key.
-          void supabase.rpc('fn_hardware_clear_enrollment_capture', {
-            p_tenant_id: tenant,
-            p_device_id: candidate.id,
-          });
+          void fetch(
+            `/api/hardware/enrollment?tenant_id=${encodeURIComponent(tenant)}&device_id=${encodeURIComponent(candidate.id)}`,
+            { method: 'DELETE', credentials: 'same-origin' }
+          ).catch(() => {});
 
           onCapturedRef.current?.(uid);
           return false;
@@ -317,10 +316,15 @@ export function useTapToEnroll(
     // Best effort. Leaving a terminal armed after the owner walks away would keep
     // swallowing real member entries as "enrollments", so clearing it matters.
     try {
-      await supabase.rpc('fn_hardware_begin_enrollment', {
-        p_tenant_id: tenant,
-        p_device_id: deviceId,
-        p_seconds: 15,
+      await fetch('/api/hardware/enrollment', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenant,
+          device_id: deviceId,
+          seconds: 15,
+        }),
       });
     } catch {
       /* ignore — the SQL-side expiry clears it anyway */

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import Link from 'next/link';
-import { supabase } from '@/lib/supabase';
 import {
   evaluateGeofence,
   formatDistance,
@@ -157,13 +156,16 @@ export default function MemberSelfServicePortal() {
       setLocMessage(null);
       setFix(null);
 
-      // Receipts stay a plain client read; nothing here reaches past this member.
-      const { data: invList } = await supabase
-        .from('invoices')
-        .select('id, amount, issued_at')
-        .eq('member_id', json.member.id)
-        .order('issued_at', { ascending: false });
-      setInvoices(invList ?? []);
+      // Receipts loaded via server-verified API route
+      const invRes = await fetch('/api/invoices?limit=50', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const invJson = (await invRes.json()) as {
+        ok?: boolean;
+        invoices?: { id: string; amount: number; issued_at: string }[];
+      };
+      setInvoices(invRes.ok && invJson.ok && Array.isArray(invJson.invoices) ? invJson.invoices : []);
     } catch {
       setLoginError('Network problem — could not reach the gym.');
     } finally {
