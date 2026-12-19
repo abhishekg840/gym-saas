@@ -91,6 +91,7 @@ interface PlatformBilling {
     trial_ends_at: string | null;
     logo_url?: string | null;
   };
+  days_remaining?: number | null;
   invoices: unknown[];
 }
 
@@ -120,6 +121,7 @@ interface Member {
   aadhaar_photo_url?: string | null;
   custom_fee_amount?: number | null;
   custom_plan_label?: string | null;
+  custom_duration_days?: number | null;
   plans?: {
     name: string;
   } | null;
@@ -261,13 +263,47 @@ function computeDayAttendance(
   return { checkins, peak, peakHour, avgVisit, hist };
 }
 
-/** Whole days until a YYYY-MM-DD expiry (0 = today, negative = past). */
+/** Whole days until a YYYY-MM-DD or ISO expiry (0 = today, negative = past). */
 function daysUntil(dateStr: string): number {
-  const target = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(target.getTime())) return Number.POSITIVE_INFINITY;
+  const trimmed = (dateStr || '').trim();
+  const datePart = trimmed.slice(0, 10);
+  const target = /^\d{4}-\d{2}-\d{2}$/.test(datePart)
+    ? new Date(`${datePart}T00:00:00`)
+    : new Date(trimmed);
+  if (Number.isNaN(target.getTime())) return Number.NaN;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  target.setHours(0, 0, 0, 0);
   return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+}
+
+function addDaysIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + Math.max(1, days));
+  return d.toISOString().slice(0, 10);
+}
+
+function formatDurationText(days?: number | null): string | null {
+  if (!days || !Number.isFinite(days) || days <= 0) return null;
+  if (days === 30) return '1 Month';
+  if (days === 60) return '2 Months';
+  if (days === 90) return '3 Months';
+  if (days === 120) return '4 Months';
+  if (days === 180) return '6 Months';
+  if (days === 365 || days === 360) return '12 Months';
+  if (days % 30 === 0 && days <= 360) return `${days / 30} Months`;
+  return `${days} Days`;
+}
+
+function formatMemberPlan(member: Member): string {
+  const label = member.custom_plan_label?.trim();
+  const dur = formatDurationText(member.custom_duration_days);
+  if (label && dur && !label.toLowerCase().includes(dur.toLowerCase())) {
+    return `${label} · ${dur}`;
+  }
+  if (label) return label;
+  if (dur) return dur;
+  return member.plans?.name || 'Standard';
 }
 
 /** Quiet ghost button used by the Quick Actions row. */
@@ -310,6 +346,9 @@ export default function GymDashboard() {
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [biometricId, setBiometricId] = useState('');
   const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [enrollDurationDays, setEnrollDurationDays] = useState('30');
+  const [enrollCustomDays, setEnrollCustomDays] = useState('');
+  const [enrollExpiresAt, setEnrollExpiresAt] = useState(() => addDaysIso(30));
   const [amountPaid, setAmountPaid] = useState('');
   const [customPlanLabel, setCustomPlanLabel] = useState('');
   const [dob, setDob] = useState('');
@@ -327,6 +366,7 @@ export default function GymDashboard() {
     today: [],
     upcoming: [],
   });
+  const [expiringWindow, setExpiringWindow] = useState<Member[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
 
@@ -357,6 +397,9 @@ export default function GymDashboard() {
   const [feeEditOpen, setFeeEditOpen] = useState(false);
   const [feeEditAmount, setFeeEditAmount] = useState('');
   const [feeEditLabel, setFeeEditLabel] = useState('');
+  const [feeEditDurationDays, setFeeEditDurationDays] = useState('30');
+  const [feeEditCustomDays, setFeeEditCustomDays] = useState('');
+  const [feeEditExpiresAt, setFeeEditExpiresAt] = useState('');
   const [feeEditBusy, setFeeEditBusy] = useState(false);
   const [resetPassBusy, setResetPassBusy] = useState(false);
   const [resetPassResult, setResetPassResult] = useState<string | null>(null);
@@ -538,6 +581,7 @@ export default function GymDashboard() {
         ok?: boolean;
         members?: Member[];
         birthdays?: { today: BirthdayEntry[]; upcoming: BirthdayEntry[] };
+        expiring_window?: Member[];
         error?: string;
       };
       if (res.ok && json.ok && Array.isArray(json.members)) {
@@ -545,6 +589,7 @@ export default function GymDashboard() {
         if (json.birthdays) {
           setBirthdays(json.birthdays);
         }
+        setExpiringWindow(Array.isArray(json.expiring_window) ? json.expiring_window : []);
       } else {
         console.error('Fetch error:', json.error ?? res.statusText);
       }
@@ -590,6 +635,34 @@ export default function GymDashboard() {
     const chosen = plans.find(p => p.id === planId);
     if (chosen) {
       setAmountPaid(chosen.price.toString());
+      const preset = ['30', '60', '90', '120', '180', '365'];
+      const dStr = String(chosen.duration_days);
+      if (preset.includes(dStr)) {
+        setEnrollDurationDays(dStr);
+        setEnrollCustomDays('');
+      } else {
+        setEnrollDurationDays('custom');
+        setEnrollCustomDays(dStr);
+      }
+      setEnrollExpiresAt(addDaysIso(chosen.duration_days));
+    }
+  }
+
+  function handleEnrollDurationChange(val: string) {
+    setEnrollDurationDays(val);
+    if (val !== 'custom') {
+      const days = parseInt(val, 10);
+      if (Number.isFinite(days) && days > 0) {
+        setEnrollExpiresAt(addDaysIso(days));
+      }
+    }
+  }
+
+  function handleEnrollCustomDaysChange(val: string) {
+    setEnrollCustomDays(val);
+    const days = parseInt(val, 10);
+    if (Number.isFinite(days) && days > 0) {
+      setEnrollExpiresAt(addDaysIso(days));
     }
   }
 
@@ -705,6 +778,16 @@ export default function GymDashboard() {
       String(member.custom_fee_amount ?? member.amount_paid ?? '')
     );
     setFeeEditLabel(member.custom_plan_label ?? '');
+    const dur = member.custom_duration_days ?? 30;
+    const preset = ['30', '60', '90', '120', '180', '365'];
+    if (preset.includes(String(dur))) {
+      setFeeEditDurationDays(String(dur));
+      setFeeEditCustomDays('');
+    } else {
+      setFeeEditDurationDays('custom');
+      setFeeEditCustomDays(String(dur));
+    }
+    setFeeEditExpiresAt(member.membership_end || '');
   }
 
   async function loadKycSignedUrl(path: string) {
@@ -734,6 +817,10 @@ export default function GymDashboard() {
     if (!viewTarget) return;
     setFeeEditBusy(true);
     try {
+      const resolvedDuration =
+        feeEditDurationDays === 'custom'
+          ? parseInt(feeEditCustomDays, 10)
+          : parseInt(feeEditDurationDays, 10);
       const res = await fetch('/api/admin/members', {
         method: 'PATCH',
         credentials: 'same-origin',
@@ -744,6 +831,11 @@ export default function GymDashboard() {
           member_id: viewTarget.id,
           custom_fee_amount: feeEditAmount.trim() === '' ? null : Number(feeEditAmount),
           custom_plan_label: feeEditLabel.trim() || null,
+          custom_duration_days:
+            Number.isFinite(resolvedDuration) && resolvedDuration > 0
+              ? resolvedDuration
+              : undefined,
+          expires_at: feeEditExpiresAt.trim() || undefined,
         }),
       });
       const json = (await res.json()) as { ok?: boolean; member?: Member; error?: string };
@@ -808,6 +900,10 @@ export default function GymDashboard() {
     // stuck on "Enrolling..." with no message. Everything lands in enrollError.
     try {
       const feeAmount = parseFloat(amountPaid) || 0;
+      const resolvedEnrollDuration =
+        enrollDurationDays === 'custom'
+          ? parseInt(enrollCustomDays, 10)
+          : parseInt(enrollDurationDays, 10);
 
       const res = await fetch('/api/admin/members', {
         method: 'POST',
@@ -824,6 +920,11 @@ export default function GymDashboard() {
           amount_paid: feeAmount,
           custom_fee_amount: feeAmount,
           custom_plan_label: customPlanLabel.trim() || null,
+          custom_duration_days:
+            Number.isFinite(resolvedEnrollDuration) && resolvedEnrollDuration > 0
+              ? resolvedEnrollDuration
+              : undefined,
+          expires_at: enrollExpiresAt.trim() || undefined,
           date_of_birth: dob || null,
           age: age ? parseInt(age, 10) : null,
           gender: gender || null,
@@ -916,8 +1017,8 @@ export default function GymDashboard() {
         body: JSON.stringify({
           tenant_id: session?.tenantId ?? null,
           member_id: member.id,
-          duration_days: 30,
-          amount: member.amount_paid || 1500,
+          duration_days: member.custom_duration_days ?? 30,
+          amount: member.custom_fee_amount ?? member.amount_paid ?? 1500,
         }),
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
@@ -1388,7 +1489,7 @@ export default function GymDashboard() {
               <RotateCw
                 className={`h-3.5 w-3.5 text-muted ${isProcessing ? 'animate-spin' : ''}`}
               />
-              Extend 30 days
+              Renew Plan ({formatDurationText(member.custom_duration_days) || '1 Month'})
             </button>
             {isFrozen ? (
               <button
@@ -1490,12 +1591,22 @@ export default function GymDashboard() {
   const subStatus = subTenant?.subscription_status ?? 'active';
   const planName = subTenant?.subscription_tier === 'pro' ? 'Pro Plan' : 'Starter Plan';
   const subExpiresAt = subTenant?.subscription_expires_at ?? subTenant?.trial_ends_at ?? null;
-  const subDaysLeft = subExpiresAt ? daysUntil(subExpiresAt) : null;
+  const rawSubDaysLeft =
+    typeof platformBilling?.days_remaining === 'number' &&
+    Number.isFinite(platformBilling.days_remaining)
+      ? platformBilling.days_remaining
+      : subExpiresAt
+        ? daysUntil(subExpiresAt)
+        : null;
+  const subDaysLeft =
+    rawSubDaysLeft !== null && Number.isFinite(rawSubDaysLeft)
+      ? Math.ceil(rawSubDaysLeft)
+      : null;
   const subFormattedExpiry = subExpiresAt
     ? new Date(subExpiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
     : null;
   const subLapsed =
-    subStatus === 'suspended' || subStatus === 'expired' || (subDaysLeft ?? 0) < 0;
+    subStatus === 'suspended' || subStatus === 'expired' || (subDaysLeft !== null && subDaysLeft < 0);
   const subExpiringSoon = !subLapsed && subDaysLeft !== null && subDaysLeft < 5;
 
   if (session && (tenantGrants.locked || subLapsed)) {
@@ -1627,7 +1738,9 @@ export default function GymDashboard() {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <Dumbbell className="h-4 w-4 text-white" />
+                <span className="text-[12px] font-bold tracking-tight text-white">
+                  {initialsOf(tenantBranding.name || session?.tenantName || 'Gym')}
+                </span>
               )}
             </div>
             <div className="min-w-0 leading-tight">
@@ -1658,26 +1771,26 @@ export default function GymDashboard() {
             aria-label="Dashboard sections"
             className="hidden flex-1 items-center justify-center gap-1 lg:flex"
           >
-            <span className="rounded-lg bg-wash px-3 py-1.5 text-[13px] font-semibold text-ink">
+            <span className="whitespace-nowrap shrink-0 rounded-lg bg-wash px-2.5 py-1.5 text-[13px] font-semibold text-ink">
               Overview
             </span>
             <button
               type="button"
               onClick={scrollToMembers}
-              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
+              className="whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
             >
               Members
             </button>
             <Link
               href="/attendance"
-              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
+              className="whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
             >
               Attendance
             </Link>
             <Link
               href="/admin/payments"
               title="Member dues, invoices and fee collection"
-              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
             >
               <CreditCard className="h-3.5 w-3.5 shrink-0" />
               Fees &amp; Dues
@@ -1686,7 +1799,7 @@ export default function GymDashboard() {
             <Link
               href="/store"
               title="Supplement store and counter POS"
-              className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted transition hover:bg-wash hover:text-ink"
             >
               <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
               Store &amp; POS
@@ -1694,26 +1807,26 @@ export default function GymDashboard() {
             )}
             <Link
               href="/trainers"
-              className="rounded-lg px-3 py-1.5 text-[13px] text-muted transition hover:bg-wash hover:text-ink"
+              className="whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] text-muted transition hover:bg-wash hover:text-ink"
             >
               Trainers
             </Link>
             {currentRole === 'owner' && (
               <Link
                 href="/analytics"
-                className="rounded-lg px-3 py-1.5 text-[13px] text-muted transition hover:bg-wash hover:text-ink"
+                className="whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] text-muted transition hover:bg-wash hover:text-ink"
               >
                 Analytics
               </Link>
             )}
-            <div className="relative" data-menu-root>
+            <div className="relative shrink-0" data-menu-root>
               <button
                 type="button"
                 aria-haspopup="menu"
                 onClick={() =>
                   setOpenDropdown(openDropdown === 'more' ? null : 'more')
                 }
-                className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-[13px] transition ${
+                className={`flex items-center gap-1 whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1.5 text-[13px] transition ${
                   openDropdown === 'more'
                     ? 'bg-white text-ink'
                     : 'text-muted hover:bg-wash hover:text-ink'
@@ -1812,7 +1925,7 @@ export default function GymDashboard() {
                       className="flex items-center gap-2 px-3 py-1.5 text-xs text-ink-2 transition hover:bg-wash hover:text-ink"
                     >
                       <ServerCog className="h-3.5 w-3.5 text-muted" />
-                      Hardware Fleet
+                      Hardware Devices
                     </Link>
                   )}
                 </div>
@@ -2043,7 +2156,9 @@ export default function GymDashboard() {
                 >
                   {subLapsed
                     ? 'Subscription lapsed'
-                    : `Paid through ${subFormattedExpiry} · ${subDaysLeft} day${subDaysLeft === 1 ? '' : 's'} remaining`}
+                    : subDaysLeft !== null
+                      ? `Paid through ${subFormattedExpiry} · ${subDaysLeft} day${subDaysLeft === 1 ? '' : 's'} remaining`
+                      : `Active until ${subFormattedExpiry}`}
                 </span>
               ) : (
                 <span className="rounded-full border border-line bg-wash px-3 py-1 text-[12px] font-semibold text-muted">
@@ -2240,7 +2355,7 @@ export default function GymDashboard() {
                   Today&apos;s Birthdays
                 </h2>
                 <p className="text-[11px] text-muted">
-                  Celebrate members today &amp; in the next 7 days
+                  Today&apos;s &amp; upcoming birthdays (7 days)
                 </p>
               </div>
             </div>
@@ -2301,6 +2416,89 @@ export default function GymDashboard() {
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Expiring This Week — upcoming & recently expired renewals */}
+        <section
+          aria-label="Expiring this week"
+          className="rounded-xl border border-line bg-white px-5 py-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-600" />
+              <h2 className="text-[13px] font-semibold text-ink">
+                Expiring This Week
+              </h2>
+              <span className="text-[12px] text-muted">
+                Renewals due within 7 days or recently overdue
+              </span>
+            </div>
+            <Link
+              href="/admin/payments"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-muted transition hover:text-ink"
+            >
+              Fees &amp; Payments
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          {expiringWindow.length === 0 ? (
+            <p className="mt-3 text-[12px] text-faint">
+              No memberships expiring within 7 days.
+            </p>
+          ) : (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {expiringWindow.slice(0, 9).map((m) => {
+                const left = daysUntil(m.membership_end);
+                const overdue = Number.isFinite(left) && left < 0;
+                const fee = m.custom_fee_amount ?? m.amount_paid ?? 1500;
+                const gymName = tenantBranding.name || session?.tenantName || 'our gym';
+                const cleanPhone = m.phone.replace(/\D/g, '');
+                const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+                const waMsg =
+                  `Hi ${m.full_name}, friendly reminder from *${gymName}*: your membership ${
+                    overdue ? `expired on ${m.membership_end}` : `is expiring on ${m.membership_end}`
+                  }. Renewal fee is ₹${fee.toLocaleString('en-IN')}. Please renew at the desk or reply here!`;
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 ${
+                      overdue
+                        ? 'border-rose-200 bg-rose-50/60'
+                        : 'border-amber-200 bg-amber-50/60'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-semibold text-ink">
+                        {m.full_name}
+                      </p>
+                      <p
+                        className={`text-[11px] font-medium ${
+                          overdue ? 'text-rose-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {overdue
+                          ? `Expired ${Math.abs(left)}d ago`
+                          : left === 0
+                            ? 'Expires today'
+                            : `In ${left}d`}{' '}
+                        · {formatMemberPlan(m)} · ₹{fee}
+                      </p>
+                    </div>
+                    <a
+                      href={`https://wa.me/${waPhone}?text=${encodeURIComponent(waMsg)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                    >
+                      <Send className="h-3 w-3" />
+                      Remind
+                    </a>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -2614,11 +2812,11 @@ export default function GymDashboard() {
                         </td>
                         <td className="px-3 py-3.5">
                           <p className="truncate text-[13px] text-ink-2">
-                            {member.plans?.name || 'Standard'}
+                            {formatMemberPlan(member)}
                           </p>
-                          {member.amount_paid ? (
+                          {(member.custom_fee_amount ?? member.amount_paid) ? (
                             <p className="text-[11px] tabular-nums text-faint">
-                              ₹{member.amount_paid}
+                              ₹{member.custom_fee_amount ?? member.amount_paid}
                             </p>
                           ) : null}
                         </td>
@@ -2739,7 +2937,7 @@ export default function GymDashboard() {
                         {member.membership_end}
                       </span>
                       <span className="text-faint">
-                        {member.plans?.name || 'Standard'}
+                        {formatMemberPlan(member)}
                       </span>
                       <span className="text-faint">
                         {isExpired
@@ -2876,6 +3074,61 @@ export default function GymDashboard() {
                     )}
                   </select>
                 </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Plan / Duration
+                    </label>
+                    <select
+                      value={enrollDurationDays}
+                      onChange={e => handleEnrollDurationChange(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="30">1 Month (30 days)</option>
+                      <option value="60">2 Months (60 days)</option>
+                      <option value="90">3 Months (90 days)</option>
+                      <option value="120">4 Months (120 days)</option>
+                      <option value="180">6 Months (180 days)</option>
+                      <option value="365">12 Months (365 days)</option>
+                      <option value="custom">Custom Days</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      {enrollDurationDays === 'custom' ? 'Custom Days' : 'Expiry Date'}
+                    </label>
+                    {enrollDurationDays === 'custom' ? (
+                      <input
+                        type="number"
+                        min="1"
+                        value={enrollCustomDays}
+                        onChange={e => handleEnrollCustomDaysChange(e.target.value)}
+                        placeholder="e.g. 45"
+                        className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink focus:border-brand focus:outline-none"
+                      />
+                    ) : (
+                      <input
+                        type="date"
+                        value={enrollExpiresAt}
+                        onChange={e => setEnrollExpiresAt(e.target.value)}
+                        className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                      />
+                    )}
+                  </div>
+                </div>
+                {enrollDurationDays === 'custom' && (
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Expiry Date
+                    </label>
+                    <input
+                      type="date"
+                      value={enrollExpiresAt}
+                      onChange={e => setEnrollExpiresAt(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
@@ -3239,7 +3492,7 @@ export default function GymDashboard() {
                   Plan
                 </p>
                 <p className="truncate text-xs text-ink-2">
-                  {viewTarget.plans?.name || 'Standard'}
+                  {formatMemberPlan(viewTarget)}
                 </p>
               </div>
               <div className="bg-white px-4 py-2.5">
@@ -3247,7 +3500,9 @@ export default function GymDashboard() {
                   Fee paid
                 </p>
                 <p className="text-xs tabular-nums text-ink-2">
-                  {viewTarget.amount_paid ? `₹${viewTarget.amount_paid}` : '—'}
+                  {(viewTarget.custom_fee_amount ?? viewTarget.amount_paid)
+                    ? `₹${viewTarget.custom_fee_amount ?? viewTarget.amount_paid}`
+                    : '—'}
                 </p>
               </div>
               <div className="bg-white px-4 py-2.5">
@@ -3356,7 +3611,49 @@ export default function GymDashboard() {
 
             {feeEditOpen && (
               <form onSubmit={saveCustomFee} className="space-y-2 border-t border-line bg-wash/30 px-4 py-3">
-                <p className="text-[11px] font-semibold text-ink">Adjust Custom Fee</p>
+                <p className="text-[11px] font-semibold text-ink">Adjust Plan &amp; Fee</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={feeEditDurationDays}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setFeeEditDurationDays(v);
+                      if (v !== 'custom') {
+                        const d = parseInt(v, 10);
+                        if (Number.isFinite(d) && d > 0) setFeeEditExpiresAt(addDaysIso(d));
+                      }
+                    }}
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  >
+                    <option value="30">1 Month (30d)</option>
+                    <option value="60">2 Months (60d)</option>
+                    <option value="90">3 Months (90d)</option>
+                    <option value="120">4 Months (120d)</option>
+                    <option value="180">6 Months (180d)</option>
+                    <option value="365">12 Months (365d)</option>
+                    <option value="custom">Custom Days</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={feeEditExpiresAt}
+                    onChange={(e) => setFeeEditExpiresAt(e.target.value)}
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                </div>
+                {feeEditDurationDays === 'custom' && (
+                  <input
+                    type="number"
+                    min="1"
+                    value={feeEditCustomDays}
+                    onChange={(e) => {
+                      setFeeEditCustomDays(e.target.value);
+                      const d = parseInt(e.target.value, 10);
+                      if (Number.isFinite(d) && d > 0) setFeeEditExpiresAt(addDaysIso(d));
+                    }}
+                    placeholder="Custom days (e.g. 45)"
+                    className="w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="number"
@@ -3369,7 +3666,7 @@ export default function GymDashboard() {
                   <input
                     value={feeEditLabel}
                     onChange={(e) => setFeeEditLabel(e.target.value)}
-                    placeholder="Label (e.g. Student)"
+                    placeholder="Label (e.g. 4 Months Offer)"
                     className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
                   />
                 </div>
@@ -3474,7 +3771,7 @@ export default function GymDashboard() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11px] text-ink-2 transition hover:bg-wash hover:text-ink"
               >
                 <RotateCw className="h-3.5 w-3.5" />
-                Extend 30 days
+                Renew Plan
               </button>
               <button
                 type="button"
@@ -3862,11 +4159,18 @@ export default function GymDashboard() {
             </nav>
 
             <p className="border-t border-line px-4 py-3 text-[10px] uppercase tracking-wider text-faint">
-              {tenantBranding.name || "Gym OS"} · {session?.phone}
+              {tenantBranding.name || "Gym"} · {session?.phone}
             </p>
           </div>
         </div>
       )}
+
+      <footer className="mx-auto flex max-w-[1360px] items-center justify-end gap-1.5 px-6 pb-8 pt-2 text-[11px] text-faint">
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 text-muted" fill="none" aria-hidden="true">
+          <path d="M4 5L12 19L20 5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>Powered by Vyroniq</span>
+      </footer>
     </div>
   );
 }

@@ -494,7 +494,15 @@ export default function AdminPaymentsPage() {
               {tenantBranding.logo_url || tenantLogo ? (
                 <img src={tenantBranding.logo_url || tenantLogo || ""} alt="Logo" className="h-full w-full object-cover" />
               ) : (
-                <Dumbbell className="h-4 w-4 text-white" />
+                <span className="text-[12px] font-bold tracking-tight text-white">
+                  {(tenantBranding.name || session?.tenantName || 'G')
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w) => w.charAt(0))
+                    .join('')
+                    .toUpperCase() || 'G'}
+                </span>
               )}
             </div>
             <div className="min-w-0 leading-tight">
@@ -518,7 +526,7 @@ export default function AdminPaymentsPage() {
           <nav aria-label="Dashboard sections" className="hidden flex-1 items-center justify-center gap-1 lg:flex">
             <Link
               href="/admin"
-              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
                 isActive('/admin') ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -526,7 +534,7 @@ export default function AdminPaymentsPage() {
             </Link>
             <Link
               href="/attendance"
-              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
                 isActive('/attendance') ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -534,13 +542,13 @@ export default function AdminPaymentsPage() {
             </Link>
             <Link
               href="/admin/payments"
-              className="rounded-lg px-3 py-1.5 text-[13px] font-medium transition bg-emerald-600 text-white flex items-center gap-1.5"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition bg-emerald-600 text-white"
             >
               <CreditCard className="h-3.5 w-3.5 shrink-0" /> Fees &amp; Dues
             </Link>
             <Link
               href="/store"
-              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
                 isActive('/store') ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -548,7 +556,7 @@ export default function AdminPaymentsPage() {
             </Link>
             <Link
               href="/trainers"
-              className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
+              className={`whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
                 isActive('/trainers') ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
@@ -592,9 +600,9 @@ export default function AdminPaymentsPage() {
         {/* Header stats bar */}
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Commercial Gym Fee Engine</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Fees &amp; Payments</h1>
             <p className="text-sm text-slate-500 mt-1">
-              Manage fee renewals, auto-gate blocks, membership freezes, and invoice receipts.
+              Track dues, renewals, and payment receipts.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -679,7 +687,7 @@ export default function AdminPaymentsPage() {
             }`}
           >
             <FileText className="h-4 w-4 text-emerald-600" />
-            Paid Receipts Ledger
+            Paid Receipts
             <span className="ml-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
               {ledgerInvoices.length}
             </span>
@@ -708,9 +716,8 @@ export default function AdminPaymentsPage() {
                   </tr>
                 ) : filteredOverdue.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="py-12 text-center text-slate-500">
-                      <CheckCircle className="mx-auto h-8 w-8 text-emerald-500 mb-2" />
-                      No members are currently overdue or gate-blocked!
+                    <td colSpan={4} className="py-10 text-center text-slate-500">
+                      No overdue members right now.
                     </td>
                   </tr>
                 ) : (
@@ -733,7 +740,7 @@ export default function AdminPaymentsPage() {
                         <td className="px-4 py-3">
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
                             <Lock className="h-3 w-3" />
-                            Overdue by {daysOver} day{daysOver > 1 ? 's' : ''} — Gate Blocked
+                            Overdue by {daysOver} day{daysOver > 1 ? 's' : ''} · Expired access
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -916,7 +923,7 @@ export default function AdminPaymentsPage() {
           </div>
         )}
 
-        {/* Tab 4: Paid Receipts Ledger */}
+        {/* Tab 4: Paid Receipts */}
         {tab === 'ledger' && (
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <table className="w-full text-left border-collapse">
@@ -935,7 +942,7 @@ export default function AdminPaymentsPage() {
                   <tr>
                     <td colSpan={6} className="py-12 text-center text-slate-400">
                       <Loader2 className="mx-auto h-6 w-6 animate-spin text-slate-400 mb-2" />
-                      Loading invoice ledger...
+                      Loading receipts...
                     </td>
                   </tr>
                 ) : filteredLedger.length === 0 ? (
@@ -1010,6 +1017,13 @@ export default function AdminPaymentsPage() {
             </table>
           </div>
         )}
+
+        <footer className="mt-8 flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+            <path d="M4 5L12 19L20 5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>Powered by Vyroniq</span>
+        </footer>
       </div>
 
       {/* MODAL 1: Upgraded "Collect Gym Fee" Modal */}

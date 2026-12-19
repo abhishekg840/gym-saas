@@ -147,10 +147,24 @@ export async function GET(request: Request) {
   const memberRows = (members ?? []) as Array<Record<string, unknown>>;
   const birthdays = computeBirthdays(memberRows);
 
+  const todayParts = istTodayParts();
+  const todayUtc = Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day);
+  const expiringWindow = memberRows
+    .filter((m) => {
+      if (m.is_frozen) return false;
+      const endStr = typeof m.membership_end === 'string' ? m.membership_end.slice(0, 10) : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(endStr)) return false;
+      const [ey, em, ed] = endStr.split('-').map(Number);
+      const diffDays = Math.round((Date.UTC(ey, em - 1, ed) - todayUtc) / 86_400_000);
+      return diffDays >= -7 && diffDays <= 7;
+    })
+    .sort((a, b) => String(a.membership_end).localeCompare(String(b.membership_end)));
+
   const result: Record<string, unknown> = {
     ok: true,
     members: memberRows,
     birthdays,
+    expiring_window: expiringWindow,
   };
 
   if (includes.has('plans')) {
@@ -216,6 +230,36 @@ export async function POST(request: Request) {
   }
 
   const emailRaw = body.email ? String(body.email).trim() : '';
+
+  // Tenant-scoped uniqueness pre-checks (same person can join multiple gyms,
+  // but cannot duplicate phone/email inside the same tenant).
+  const { data: dupPhone } = await supabaseAdmin
+    .from('members')
+    .select('id')
+    .eq('tenant_id', tenantId)
+    .eq('phone', phone)
+    .maybeSingle();
+  if (dupPhone) {
+    return NextResponse.json(
+      { ok: false, error: 'A member with this phone number is already enrolled in your gym.' },
+      { status: 409 }
+    );
+  }
+
+  if (emailRaw) {
+    const { data: dupEmail } = await supabaseAdmin
+      .from('members')
+      .select('id')
+      .eq('tenant_id', tenantId)
+      .ilike('email', emailRaw)
+      .maybeSingle();
+    if (dupEmail) {
+      return NextResponse.json(
+        { ok: false, error: 'A member with this email address is already enrolled in your gym.' },
+        { status: 409 }
+      );
+    }
+  }
   const emergencyRaw = body.emergency_contact ? String(body.emergency_contact).trim() : '';
   const bioParsed =
     body.biometric_id !== null && body.biometric_id !== undefined && String(body.biometric_id).trim() !== ''
@@ -272,6 +316,24 @@ export async function POST(request: Request) {
     }
   }
 
+  const customDurationRaw =
+    body.custom_duration_days !== null &&
+    body.custom_duration_days !== undefined &&
+    String(body.custom_duration_days).trim() !== ''
+      ? Number.parseInt(String(body.custom_duration_days), 10)
+      : body.duration_months !== null &&
+          body.duration_months !== undefined &&
+          String(body.duration_months).trim() !== ''
+        ? Number.parseInt(String(body.duration_months), 10) * 30
+        : null;
+
+  if (customDurationRaw !== null && Number.isInteger(customDurationRaw) && customDurationRaw > 0) {
+    durationDays = customDurationRaw;
+  }
+
+  const expiresAtRaw = typeof body.expires_at === 'string' ? body.expires_at.trim() : '';
+  const manualExpiry = /^\d{4}-\d{2}-\d{2}$/.test(expiresAtRaw) ? expiresAtRaw : null;
+
   const customFeeRaw =
     body.custom_fee_amount !== null &&
     body.custom_fee_amount !== undefined &&
@@ -284,7 +346,9 @@ export async function POST(request: Request) {
       : null;
   const customPlanLabel = body.custom_plan_label
     ? String(body.custom_plan_label).trim().slice(0, 80)
-    : null;
+    : body.plan_name
+      ? String(body.plan_name).trim().slice(0, 80)
+      : null;
 
   const parsedAmount = Number(body.amount_paid);
   const feeAmount =
@@ -301,6 +365,7 @@ export async function POST(request: Request) {
   const now = new Date();
   const endDate = new Date(now);
   endDate.setDate(endDate.getDate() + durationDays);
+  const membershipEnd = manualExpiry ?? endDate.toISOString().split('T')[0];
 
   const insertPayload: Record<string, unknown> = {
     full_name: fullName,
@@ -311,7 +376,7 @@ export async function POST(request: Request) {
     plan_id: planId,
     amount_paid: feeAmount,
     membership_start: now.toISOString().split('T')[0],
-    membership_end: endDate.toISOString().split('T')[0],
+    membership_end: membershipEnd,
     status: 'active',
     tenant_id: tenantId,
     date_of_birth: dateOfBirth,
@@ -322,6 +387,7 @@ export async function POST(request: Request) {
     aadhaar_photo_url: aadhaarPath,
     custom_fee_amount: customFeeAmount,
     custom_plan_label: customPlanLabel || null,
+    custom_duration_days: durationDays,
     password_setup_completed: false,
   };
 
@@ -356,6 +422,21 @@ export async function POST(request: Request) {
   }
 
   if (memberError || !memberData) {
+    if (memberError?.code === '23505') {
+      const msg = (memberError.message ?? '').toLowerCase();
+      if (msg.includes('email')) {
+        return NextResponse.json(
+          { ok: false, error: 'A member with this email address is already enrolled in your gym.' },
+          { status: 409 }
+        );
+      }
+      if (msg.includes('phone')) {
+        return NextResponse.json(
+          { ok: false, error: 'A member with this phone number is already enrolled in your gym.' },
+          { status: 409 }
+        );
+      }
+    }
     return databaseError(memberError, 'The member could not be enrolled.');
   }
 
@@ -468,12 +549,41 @@ export async function PATCH(request: Request) {
     const label =
       body.custom_plan_label !== undefined
         ? String(body.custom_plan_label ?? '').trim().slice(0, 80) || null
-        : undefined;
+        : body.plan_name !== undefined
+          ? String(body.plan_name ?? '').trim().slice(0, 80) || null
+          : undefined;
+
+    const customDaysRaw =
+      body.custom_duration_days !== null &&
+      body.custom_duration_days !== undefined &&
+      String(body.custom_duration_days).trim() !== ''
+        ? Number.parseInt(String(body.custom_duration_days), 10)
+        : body.duration_months !== null &&
+            body.duration_months !== undefined &&
+            String(body.duration_months).trim() !== ''
+          ? Number.parseInt(String(body.duration_months), 10) * 30
+          : null;
+
+    if (customDaysRaw !== null && (!Number.isInteger(customDaysRaw) || customDaysRaw <= 0)) {
+      return badRequest('Duration must be greater than zero days.');
+    }
+
+    const expiresAtRaw = typeof body.expires_at === 'string' ? body.expires_at.trim() : '';
+    let nextEndDate: string | undefined;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(expiresAtRaw)) {
+      nextEndDate = expiresAtRaw;
+    } else if (customDaysRaw !== null) {
+      const calc = new Date();
+      calc.setDate(calc.getDate() + customDaysRaw);
+      nextEndDate = calc.toISOString().split('T')[0];
+    }
 
     const patch: Record<string, unknown> = {
       custom_fee_amount: feeVal,
       ...(feeVal !== null ? { amount_paid: feeVal } : {}),
       ...(label !== undefined ? { custom_plan_label: label } : {}),
+      ...(customDaysRaw !== null ? { custom_duration_days: customDaysRaw } : {}),
+      ...(nextEndDate ? { membership_end: nextEndDate, status: 'active' } : {}),
     };
 
     const { data: updated, error: updErr } = await supabaseAdmin

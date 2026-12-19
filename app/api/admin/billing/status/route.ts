@@ -16,5 +16,23 @@ export async function GET(request: Request) {
   });
 
   if (error) return databaseError(error, 'Could not load subscription billing status.');
-  return NextResponse.json({ ok: true, billing: data ?? {} });
+
+  const billing = (data ?? {}) as Record<string, unknown>;
+  const tenant = (billing.tenant ?? null) as Record<string, unknown> | null;
+  let daysRemaining: number | null = null;
+  const expiresRaw = tenant?.subscription_expires_at;
+  if (typeof expiresRaw === 'string' && expiresRaw.trim() !== '') {
+    const ms = new Date(expiresRaw).getTime();
+    if (Number.isFinite(ms)) {
+      daysRemaining = Math.max(0, Math.ceil((ms - Date.now()) / 86_400_000));
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    billing: {
+      ...billing,
+      days_remaining: daysRemaining,
+    },
+  });
 }

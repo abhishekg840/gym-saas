@@ -131,7 +131,7 @@ export default function AdminDietPage() {
   if (!flagsLoading && !isEnabled('diet_planner')) {
     return (
       <FeatureLockedScreen
-        featureName="Diet & Nutrition Planner Engine"
+        featureName="Diet & Nutrition Planner"
         featureKey="diet_planner"
         description="The Diet & Nutrition Planner is currently locked. Upgrade your subscription tier to prescribe custom macro plans, meal charts, and share WhatsApp diet sheets with members."
       />
@@ -238,7 +238,7 @@ export default function AdminDietPage() {
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold text-slate-900">Diet &amp; Nutrition Planner</h1>
                 <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700 border border-purple-200">
-                  Nutrition Engine Active
+                  Diet Planner Active
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">Prescribe macro meal plans and share WhatsApp diet sheets with members</p>

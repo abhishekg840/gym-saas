@@ -381,7 +381,7 @@ export default function AdminPayoutsPage() {
             <div className="flex items-center gap-2">
               <DollarSign className="h-4 w-4 text-emerald-600" />
               <h1 className="text-sm font-bold tracking-tight text-slate-900">
-                Trainer Commission & Payouts Engine
+                Trainer Payouts
               </h1>
             </div>
           </div>
@@ -499,7 +499,7 @@ export default function AdminPayoutsPage() {
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              Disbursement Ledger ({logs.length})
+              Payout History ({logs.length})
             </button>
           </div>
 
@@ -519,7 +519,7 @@ export default function AdminPayoutsPage() {
         {loading ? (
           <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white">
             <RotateCw className="h-6 w-6 animate-spin text-slate-400" />
-            <p className="mt-2 text-xs text-slate-500">Loading commission engine...</p>
+            <p className="mt-2 text-xs text-slate-500">Loading payouts...</p>
           </div>
         ) : activeTab === 'roster' ? (
           /* Tab 1: Trainers & Commission Roster */

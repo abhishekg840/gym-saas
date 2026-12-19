@@ -23,6 +23,7 @@ export async function GET(request: Request) {
   const reports = {
     expiryRemindersSent: 0,
     todayRemindersSent: 0,
+    overdueRemindersSent: 0,
     inactivityAlertsSent: 0,
     errors: [] as string[],
   };
@@ -88,16 +89,39 @@ export async function GET(request: Request) {
 
     // ---- 1b. On the expiry date itself -------------------------------------
     for (const member of await loadExpiring(todayStr)) {
+      const gym = gyms.get(member.tenant_id ?? '');
+      const upiLink = gym?.upiId
+        ? `upi://pay?pa=${encodeURIComponent(gym.upiId)}&pn=${encodeURIComponent(gym.name)}&am=${member.amount_paid || 1500}&cu=INR`
+        : undefined;
       await sendWhatsAppNotification({
         phone: member.phone,
         message: waMessages.expiry({
           name: member.full_name,
-          gymName: gyms.get(member.tenant_id ?? '')?.name ?? 'your gym',
+          gymName: gym?.name ?? 'your gym',
           endDate: String(member.membership_end),
           daysLeft: 0,
+          renewUrl: upiLink,
         }),
       });
       reports.todayRemindersSent++;
+    }
+
+    // ---- 1c. Seven days overdue --------------------------------------------
+    for (const member of await loadExpiring(inDays(-7))) {
+      const gym = gyms.get(member.tenant_id ?? '');
+      const upiLink = gym?.upiId
+        ? `upi://pay?pa=${encodeURIComponent(gym.upiId)}&pn=${encodeURIComponent(gym.name)}&am=${member.amount_paid || 1500}&cu=INR`
+        : undefined;
+      const feeText = `₹${Number(member.amount_paid || 1500).toLocaleString('en-IN')}`;
+      const overdueMsg =
+        `Hi ${member.full_name}, your membership at ${gym?.name ?? 'your gym'} expired 7 days ago (${member.membership_end}).\n\n` +
+        `Renew (${feeText}) to restore your gate access.` +
+        (upiLink ? `\n\nQuick renew: ${upiLink}` : '');
+      await sendWhatsAppNotification({
+        phone: member.phone,
+        message: overdueMsg,
+      });
+      reports.overdueRemindersSent++;
     }
 
     // ---- 2. 5-days inactive retention / churn alert -------------------------
