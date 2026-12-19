@@ -26,6 +26,7 @@ import { CROWD_TONE, useLiveCrowd, type CrowdMember } from '@/lib/live-crowd';
 interface LiveCrowdCardProps {
   tenantId: string | null;
   variant?: 'card' | 'badge';
+  tone?: 'light' | 'dark';
   /** Hide the roster strip on the badge variant (there is no room for it). */
   showRoster?: boolean;
 }
@@ -43,21 +44,27 @@ function relativeAge(iso: string): string {
 export default function LiveCrowdCard({
   tenantId,
   variant = 'card',
+  tone = 'light',
   showRoster = variant === 'card',
 }: LiveCrowdCardProps) {
   const { inside, members, label, loading, error, refresh } = useLiveCrowd(tenantId);
 
   // ---------------------------------------------------------------- badge ---
   if (variant === 'badge') {
+    const isDark = tone === 'dark';
     if (error) {
       return (
         <button
           type="button"
           onClick={() => void refresh()}
           title="Tap to retry live gym occupancy"
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-500"
+          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums ${
+            isDark
+              ? 'border-white/[0.08] bg-[#121417] text-[#8A94A6]'
+              : 'border-slate-200 bg-slate-50 text-slate-500'
+          }`}
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" />
           Live: —
         </button>
       );
@@ -67,7 +74,7 @@ export default function LiveCrowdCard({
       label === 'Busy'
         ? 'bg-rose-500'
         : label === 'Moderate'
-          ? 'bg-amber-500'
+          ? 'bg-amber-400'
           : 'bg-emerald-500';
 
     return (
@@ -75,7 +82,11 @@ export default function LiveCrowdCard({
         type="button"
         onClick={() => void refresh()}
         title={`Live occupancy: ${inside} in gym (${label}) — tap to refresh`}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:brightness-95 ${CROWD_TONE[label]}`}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition ${
+          isDark
+            ? 'border-white/[0.08] bg-[#121417] text-[#F5F7FA] hover:bg-[#181B1F]'
+            : `${CROWD_TONE[label]} hover:brightness-95`
+        }`}
       >
         <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
         <span>{inside} in gym</span>

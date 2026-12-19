@@ -83,18 +83,18 @@ const TABS: { id: TabId; label: string; icon: typeof Home }[] = [
   { id: 'store', label: 'Store', icon: Store },
 ];
 
-/** Every card in the app: white, soft border, barely-there shadow. */
-const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
+/** Every card in the app: matte obsidian surface, razor-thin border. */
+const CARD = 'rounded-2xl border border-white/[0.07] bg-[#121417]';
 
-/** The one button style members press: solid teal, white text. */
+/** Primary flat CTA button: high-contrast emerald with dark text. */
 const PRIMARY =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold disabled:opacity-60';
+  'inline-flex items-center justify-center gap-2 rounded-xl bg-[#10B981] hover:bg-emerald-400 text-[#0A0B0D] font-semibold disabled:opacity-60';
 
 /** Tactile feedback for every pressable. */
 const TAP = 'transition-all duration-150 active:scale-[0.97]';
 
 const INPUT =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15';
+  'w-full rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2.5 text-sm text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981]';
 
 /** The member-facing name for a reservation's state. */
 const RESERVATION_LABEL: Record<string, { label: string; tone: string; hint: string }> = {
@@ -626,7 +626,7 @@ export default function MemberDashboard() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-20 text-slate-900">
+    <div className="min-h-screen bg-[#0A0B0D] pb-24 text-[#F5F7FA]">
       {memberId && (
         <ActiveSessionModal
           memberId={memberId}
@@ -634,19 +634,16 @@ export default function MemberDashboard() {
           onSessionClosed={refresh}
         />
       )}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#0A0B0D]/95 backdrop-blur">
         <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {/* Tapping the header avatar opens the profile sheet — the same
-                Instagram-style uploader the Health tab carries, so there is one
-                implementation of the photo rules. */}
             <button
               onClick={() => setProfileOpen(true)}
               title="Edit profile photo"
               aria-label="Open your profile"
-              className={`shrink-0 rounded-full ring-2 ring-white shadow-sm ${TAP}`}
+              className={`shrink-0 rounded-full ring-1 ring-white/[0.14] ${TAP}`}
             >
-              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-teal-500 to-teal-700 text-xs font-extrabold text-white">
+              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#181B1F] text-xs font-bold text-[#F5F7FA]">
                 {avatarUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -666,26 +663,22 @@ export default function MemberDashboard() {
               </span>
             </button>
             <div className="min-w-0">
-              <p className="text-sm font-bold leading-snug tracking-tight text-slate-900">{displayName}</p>
-              <p className="truncate text-[11px] font-medium text-slate-500">
-                {handle ? `@${handle}` : pass?.tenant_name ?? 'Member app'}
+              <p className="text-sm font-bold leading-snug tracking-tight text-[#F5F7FA]">{displayName}</p>
+              <p className="truncate text-[11px] font-medium text-[#8A94A6]">
+                {handle ? `@${handle}` : pass?.tenant_name ?? 'Member'}
               </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <LiveCrowdCard tenantId={session?.tenantId ?? pass?.tenant_id ?? data?.tenant_id ?? null} variant="badge" />
+            <LiveCrowdCard tenantId={session?.tenantId ?? pass?.tenant_id ?? data?.tenant_id ?? null} variant="badge" tone="dark" />
 
-            {/* ---- Back to Owner Console (Phase 12) ----------------------
-                Only rendered when this member ALSO holds a staff account, which
-                is the dual-role case. Hidden for everyone else: a badge that
-                leads nowhere is worse than no badge. */}
             {isStaffToo && (
               <Link
                 href="/admin"
                 title="You also manage this gym — open the owner console"
-                className={`inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-100 ${TAP}`}
+                className={`inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#121417] px-2.5 py-2 text-[11px] font-semibold text-[#F5F7FA] hover:bg-[#181B1F] ${TAP}`}
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
                 Owner
               </Link>
             )}
@@ -694,7 +687,7 @@ export default function MemberDashboard() {
               onClick={signOut}
               title="Sign out"
               aria-label="Sign out"
-              className={`rounded-xl border border-slate-200 bg-white p-2 text-slate-500 hover:text-slate-900 ${TAP}`}
+              className={`rounded-xl border border-white/[0.08] bg-[#121417] p-2 text-[#8A94A6] hover:text-[#F5F7FA] ${TAP}`}
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -780,17 +773,17 @@ export default function MemberDashboard() {
           onClick={() => setSettingsOpen(false)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-slate-50 p-4 sm:rounded-2xl"
+            className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/[0.08] bg-[#0A0B0D] p-4 sm:rounded-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-[#8A94A6]">
                 Settings
               </p>
               <button
                 onClick={() => setSettingsOpen(false)}
                 aria-label="Close settings"
-                className={`rounded-xl border border-slate-200 bg-white p-2 text-slate-500 ${TAP}`}
+                className={`rounded-xl border border-white/[0.08] bg-[#121417] p-2 text-[#8A94A6] hover:text-[#F5F7FA] ${TAP}`}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -826,17 +819,17 @@ export default function MemberDashboard() {
           onClick={() => setProfileOpen(false)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-slate-50 p-4 sm:rounded-2xl"
+            className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/[0.08] bg-[#0A0B0D] p-4 sm:rounded-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-[#8A94A6]">
                 Your Profile
               </p>
               <button
                 onClick={() => setProfileOpen(false)}
                 aria-label="Close profile"
-                className={`rounded-xl border border-slate-200 bg-white p-2 text-slate-500 ${TAP}`}
+                className={`rounded-xl border border-white/[0.08] bg-[#121417] p-2 text-[#8A94A6] hover:text-[#F5F7FA] ${TAP}`}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -876,7 +869,7 @@ export default function MemberDashboard() {
         </div>
       )}
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.06] bg-[#0D0F12] pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto grid max-w-md grid-cols-5">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
@@ -886,13 +879,13 @@ export default function MemberDashboard() {
                 onClick={() => setTab(id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative flex flex-col items-center gap-1 py-2.5 ${TAP} ${
-                  active ? 'text-emerald-600' : 'text-slate-400'
+                  active ? 'text-[#F5F7FA]' : 'text-[#8A94A6]'
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-emerald-600" />
+                  <span className="absolute top-0 h-0.5 w-7 rounded-full bg-[#10B981]" />
                 )}
-                <Icon className="h-5 w-5" />
+                <Icon className={`h-5 w-5 ${active ? 'text-[#10B981]' : 'text-[#8A94A6]'}`} />
                 <span className="text-[11px] font-semibold">{label}</span>
               </button>
             );
@@ -994,99 +987,74 @@ function HomeTab({
   }, [memberId]);
 
   return (
-    <div className="space-y-4">
-      {/* Greeting + streak */}
-      <section className={`${CARD} p-5`}>
-        <p className="text-xs font-medium text-slate-500">
-          {greeting(now)}, {displayName.split(' ')[0]}
+    <div className="space-y-5">
+      {/* Greeting + Streak: single tight flat horizontal row */}
+      <div className="flex items-center justify-between gap-3 px-0.5">
+        <p className="truncate text-xs font-medium text-[#8A94A6] tabular-nums">
+          <span className="font-semibold text-[#F5F7FA]">{displayName.split(' ')[0]}</span>
+          <span className="mx-1.5 text-white/20">·</span>
+          <span>{countdown.label}</span>
         </p>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          {handle && (
-            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-              @{handle}
-            </span>
-          )}
-          <span className={`rounded-lg border px-2 py-0.5 text-xs font-semibold ${countdown.tone}`}>
-            {countdown.label}
-          </span>
-        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-[#F5F7FA]">
+          <span aria-hidden>🔥</span>
+          <span>{flame.headline}</span>
+        </span>
+      </div>
 
-        <div className={`mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3 ${flame.tone}`}>
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/70">
-            <Flame className="h-6 w-6" />
-          </div>
+      {/* Apple Wallet / Equinox-style Digital Gate Pass */}
+      <section className="relative overflow-hidden rounded-2xl border border-white/[0.1] bg-gradient-to-br from-[#171A1F] via-[#121417] to-[#0E1013] p-5">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-base font-extrabold tracking-tight">
-              {flame.headline} <span aria-hidden>🔥</span>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8A94A6]">
+              {pass?.tenant_name ?? 'Member Pass'}
             </p>
-            <p className="text-[11px] font-medium opacity-80">{flame.detail}</p>
-          </div>
-          {streak.best > 0 && (
-            <div className="ml-auto text-right">
-              <p className="text-[10px] font-semibold uppercase tracking-wide opacity-70">Best</p>
-              <p className="text-sm font-bold tabular-nums">{streak.best}</p>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Gate pass */}
-      <section className={`${CARD} p-5`}>
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-              Gate Pass
-            </p>
-            <h2 className="truncate text-lg font-extrabold tracking-tight">{displayName}</h2>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">
-              {pass?.tenant_name ?? 'Your gym'}
-            </p>
+            <h2 className="mt-0.5 truncate text-base font-bold tracking-tight text-[#F5F7FA]">
+              {displayName}
+            </h2>
           </div>
           <span
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-bold ${
-              lock
-                ? 'border-slate-200 bg-slate-100 text-slate-500'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+            className={`shrink-0 text-[10px] font-bold uppercase tracking-[0.14em] ${
+              lock ? 'text-rose-400' : 'text-[#10B981]'
             }`}
           >
-            {lock ? 'Pass Unavailable' : 'Active Member'}
+            {lock ? 'INACTIVE' : 'ACTIVE'}
           </span>
         </div>
 
-        <div className="flex flex-col items-center">
+        <div className="mt-5 flex flex-col items-center">
           {lock ? (
-            // A genuine membership problem (expired / inactive / frozen). The
-            // ONLY reason the QR is hidden, decided by `lock` — never by whether
-            // the rotating token happened to load yet.
-            <div className={`w-full rounded-2xl border p-5 text-center ${lock.tone}`}>
-              <Bell className="mx-auto mb-2 h-9 w-9 opacity-60" />
-              <h3 className="text-sm font-extrabold tracking-tight">{lock.title}</h3>
-              <p className="mt-1.5 text-xs leading-relaxed opacity-90">{lock.message}</p>
+            <div className="w-full rounded-xl border border-white/[0.08] bg-[#181B1F] p-5 text-center">
+              <Bell className="mx-auto mb-2 h-8 w-8 text-[#8A94A6]" />
+              <h3 className="text-sm font-bold tracking-tight text-[#F5F7FA]">{lock.title}</h3>
+              <p className="mt-1 text-xs leading-relaxed text-[#8A94A6]">{lock.message}</p>
             </div>
           ) : qrToken ? (
             <>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3">
-                <QRCodeSVG value={qrToken} size={188} level="M" />
+              <div className="rounded-xl bg-white p-3">
+                <QRCodeSVG value={qrToken} size={184} level="M" />
               </div>
-              <p className="mt-3 text-[11px] font-semibold text-slate-500">
-                Refreshes in{' '}
-                <span className="tabular-nums text-teal-600">{qrSeconds ?? 0}s</span>
-              </p>
+              <div className="mt-3 w-full max-w-[208px] space-y-1.5">
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className="h-full rounded-full bg-[#10B981] transition-all duration-1000"
+                    style={{ width: `${Math.min(100, Math.max(0, Math.round(((qrSeconds ?? 0) / 30) * 100)))}%` }}
+                  />
+                </div>
+                <p className="text-center text-[11px] font-medium tabular-nums text-[#8A94A6]">
+                  Refreshes in <span className="text-[#F5F7FA]">{qrSeconds ?? 0}s</span>
+                </p>
+              </div>
             </>
           ) : (
-            // Membership is valid but the signed pass has not arrived yet — the
-            // mint is still in flight, or it failed (e.g. the server has no
-            // AUTH_SECRET yet). This is NOT a membership problem, so it must
-            // never read "ask the front desk". Offer a retry instead.
-            <div className="w-full rounded-2xl border border-amber-200 bg-amber-50 p-5 text-center text-amber-800">
-              <ShieldAlert className="mx-auto mb-2 h-9 w-9 opacity-70" />
-              <h3 className="text-sm font-extrabold tracking-tight">
-                {qrError ? "Couldn't load your pass yet" : 'Getting your pass ready'}
+            <div className="w-full rounded-xl border border-white/[0.08] bg-[#181B1F] p-5 text-center">
+              <ShieldAlert className="mx-auto mb-2 h-8 w-8 text-amber-400" />
+              <h3 className="text-sm font-bold tracking-tight text-[#F5F7FA]">
+                {qrError ? "Couldn't load pass" : 'Preparing pass'}
               </h3>
-              <p className="mt-1.5 text-xs leading-relaxed opacity-90">
+              <p className="mt-1 text-xs leading-relaxed text-[#8A94A6]">
                 {qrError
-                  ? "Your membership is active — the pass just didn't load. Tap retry to try again."
-                  : "Your membership is active. We're securing this pass — hang on a moment."}
+                  ? 'Tap retry to refresh your rotating pass.'
+                  : 'Securing your rotating gate pass…'}
               </p>
               <button
                 type="button"
@@ -1100,99 +1068,80 @@ function HomeTab({
           )}
         </div>
 
-        <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-500">Gym timing</span>
-            <span className="font-semibold tabular-nums text-slate-800">
-            {hours.open ? 'Open now' : hours.hours}
-          </span>
+        {/* Clean 3-column metadata strip */}
+        <div className="mt-5 grid grid-cols-3 divide-x divide-white/[0.06] border-t border-white/[0.06] pt-3.5 text-center">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+              Status
+            </p>
+            <p className={`mt-0.5 text-xs font-semibold ${hours.open ? 'text-[#10B981]' : 'text-amber-400'}`}>
+              {hours.open ? 'Open' : 'Closed'}
+            </p>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-500">Right now</span>
-            <span className={`font-semibold ${hours.open ? 'text-emerald-600' : 'text-amber-600'}`}>
-              {hours.label}
-            </span>
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+              Floor
+            </p>
+            <p className="mt-0.5 text-xs font-semibold tabular-nums text-[#F5F7FA]">
+              {insideNow} in
+            </p>
           </div>
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-500">Floor</span>
-            <span className={`rounded-full border px-2 py-0.5 font-semibold ${rush.tone}`}>
-              {rush.level} · {insideNow} in
-            </span>
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+              Biometric
+            </p>
+            <p className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-[#F5F7FA]">
+              {hardware?.biometric_linked
+                ? slotDisplay(hardware)
+                : hardware?.rfid_linked
+                  ? rfidDisplay(hardware)
+                  : '—'}
+            </p>
           </div>
         </div>
 
         {pass?.upi_id && (
-          <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-600">
-            Pay at the desk over UPI: <span className="font-semibold">{pass.upi_id}</span>
+          <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-center text-[11px] font-medium text-[#8A94A6]">
+            Desk UPI: <span className="text-[#F5F7FA]">{pass.upi_id}</span>
           </p>
-        )}
-
-        {/* The alternate way through the same door: the card key and the finger
-            the gate knows. Read-only, and the same component the Health tab and
-            the profile sheet use. */}
-        {hardware && (hardware.rfid_linked || hardware.biometric_linked) && (
-          <div className="mt-3 border-t border-slate-100 pt-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-500">RFID Key</span>
-              <span className="font-mono text-xs font-bold tracking-wider text-slate-800">
-                {rfidDisplay(hardware)}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-500">Biometric Slot</span>
-              <span className="font-mono text-xs font-bold tracking-wider text-slate-800">
-                {slotDisplay(hardware)}
-              </span>
-            </div>
-            <p className="mt-2 text-[10px] font-medium leading-relaxed text-slate-400">
-              {HARDWARE_IDENTITY_HINT}
-            </p>
-          </div>
         )}
       </section>
 
-      {/* Floor sessions (Phase 22): paired entry → exit with the duration the
-          exit gate stamped. An open row means the member is still inside. */}
-      <section className={`${CARD} p-5`}>
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold tracking-tight">Recent Sessions</h3>
-          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            <Timer className="h-3 w-3" /> Entry → Exit
-          </span>
+      {/* Recent Sessions: clean hairline-separated rows directly on canvas */}
+      <section className="px-0.5">
+        <div className="flex items-center justify-between pb-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8A94A6]">
+            Recent Sessions
+          </h3>
+          <span className="text-[11px] tabular-nums text-[#8A94A6]">Entry → Exit</span>
         </div>
 
         {sessions.length === 0 ? (
-          <p className="mt-2 text-xs font-medium text-slate-500">
-            Sessions appear here after your first scan-out — the exit stamp records how long you
-            were on the floor.
+          <p className="border-t border-white/[0.06] py-3 text-xs text-[#8A94A6]">
+            Sessions appear here after your first scan-out.
           </p>
         ) : (
-          <ul className="mt-3 space-y-2">
+          <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
             {sessions.map((session) => (
               <li
                 key={session.session_id ?? `open-${session.checkin_at}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5"
+                className="flex items-center justify-between gap-3 py-3"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-800">
+                  <p className="text-xs font-semibold tabular-nums text-[#F5F7FA]">
                     {new Date(session.date ?? session.checkin_at).toLocaleDateString('en-IN', {
                       day: 'numeric',
                       month: 'short',
                     })}
-                    <span className="ml-2 font-medium text-slate-500">
+                    <span className="ml-2 font-normal text-[#8A94A6]">
                       {fmtClock(session.checkin_at)}
                       {session.checkout_at ? ` → ${fmtClock(session.checkout_at)}` : ''}
                     </span>
                   </p>
-                  <p className="mt-0.5 text-[10px] font-medium text-slate-400">
-                    {session.open ? 'Still on the floor' : 'Exited'}
-                  </p>
                 </div>
                 <span
-                  className={`shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                    session.open
-                      ? 'border-teal-200 bg-teal-50 text-teal-700'
-                      : 'border-slate-200 bg-white text-slate-700'
+                  className={`shrink-0 text-xs font-semibold tabular-nums ${
+                    session.open ? 'text-[#10B981]' : 'text-[#8A94A6]'
                   }`}
                 >
                   {session.open ? 'On floor' : `${session.duration_minutes ?? 0} min`}
@@ -1203,54 +1152,36 @@ function HomeTab({
         )}
       </section>
 
-      {/* Gym notices */}
-      <section className={`${CARD} p-5`}>
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold tracking-tight">Gym Notices</h3>
+      {/* Gym Notices: clean hairline-separated rows */}
+      <section className="px-0.5">
+        <div className="flex items-center justify-between pb-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8A94A6]">
+            Notices
+          </h3>
           <button
             onClick={() => void onRefresh()}
-            className={`inline-flex items-center gap-1 text-[11px] font-semibold text-teal-600 ${TAP}`}
+            className={`inline-flex items-center gap-1 text-[11px] font-medium text-[#8A94A6] hover:text-[#F5F7FA] ${TAP}`}
           >
             <RefreshCw className="h-3 w-3" /> Refresh
           </button>
         </div>
 
         {announcements.length === 0 ? (
-          <p className="mt-2 text-xs font-medium text-slate-500">
-            No notices from the gym today. Everything is running as usual.
+          <p className="border-t border-white/[0.06] py-3 text-xs text-[#8A94A6]">
+            No notices right now.
           </p>
         ) : (
-          <ul className="mt-3 space-y-2">
+          <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
             {announcements.map((notice) => (
-              <li
-                key={notice.id}
-                className={`rounded-xl border p-3 ${
-                  notice.is_pinned
-                    ? 'border-amber-200 bg-amber-50/70'
-                    : 'border-slate-100 bg-slate-50/70'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {notice.is_pinned && (
-                    <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
-                      <Pin className="h-2.5 w-2.5" /> Pinned
-                    </span>
-                  )}
-                  <span
-                    className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
-                      NOTICE_TONES[notice.type] ?? NOTICE_TONES.general
-                    }`}
-                  >
-                    {NOTICE_LABELS[notice.type] ?? 'Notice'}
+              <li key={notice.id} className="py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#F5F7FA]">{notice.title}</p>
+                  <span className="shrink-0 text-[10px] tabular-nums text-[#8A94A6]">
+                    {timeAgo(notice.created_at)}
                   </span>
                 </div>
-
-                <p className="mt-1.5 text-xs font-bold text-slate-800">{notice.title}</p>
-                <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 whitespace-pre-wrap">
+                <p className="mt-1 whitespace-pre-wrap text-[11px] leading-relaxed text-[#8A94A6]">
                   {notice.body || notice.message}
-                </p>
-                <p className="mt-1 text-[10px] font-medium text-slate-400">
-                  {timeAgo(notice.created_at)}
                 </p>
               </li>
             ))}
@@ -1258,27 +1189,18 @@ function HomeTab({
         )}
       </section>
 
-      {/* Community: the two screens that turn solo training into a gym-wide
-          habit. Both are full pages, so this is the only entry point. */}
+      {/* Community links */}
       <div className="grid grid-cols-2 gap-3">
-        <Link href="/member/leaderboard" className={`${CARD} flex flex-col gap-2 p-4 ${TAP}`}>
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
-            <Trophy className="w-4 h-4" />
-          </span>
-          <span className="text-xs font-extrabold text-slate-800">Leaderboard</span>
-          <span className="text-[10px] font-medium text-slate-500">
-            Where you rank this month
-          </span>
+        <Link href="/member/leaderboard" className={`${CARD} flex flex-col gap-1.5 p-4 ${TAP}`}>
+          <Trophy className="h-4 w-4 text-amber-400" />
+          <span className="text-xs font-bold text-[#F5F7FA]">Leaderboard</span>
+          <span className="text-[11px] text-[#8A94A6]">Monthly rank</span>
         </Link>
 
-        <Link href="/member/challenges" className={`${CARD} flex flex-col gap-2 p-4 ${TAP}`}>
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
-            <Target className="w-4 h-4" />
-          </span>
-          <span className="text-xs font-extrabold text-slate-800">Challenges</span>
-          <span className="text-[10px] font-medium text-slate-500">
-            30-day goals with the gym
-          </span>
+        <Link href="/member/challenges" className={`${CARD} flex flex-col gap-1.5 p-4 ${TAP}`}>
+          <Target className="h-4 w-4 text-[#10B981]" />
+          <span className="text-xs font-bold text-[#F5F7FA]">Challenges</span>
+          <span className="text-[11px] text-[#8A94A6]">Gym goals</span>
         </Link>
       </div>
     </div>
@@ -1395,20 +1317,20 @@ function HealthTab({
               )}
             </div>
 
-            <p className="mt-1.5 text-[11px] font-medium text-slate-500">
+            <p className="mt-1.5 text-[11px] font-medium text-[#8A94A6]">
               {data.member?.phone ?? 'No number on file'}
             </p>
 
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 onClick={onOpenProfile}
-                className={`inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 transition hover:border-slate-300 ${TAP}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-[11px] font-semibold text-[#F5F7FA] transition hover:bg-white/[0.08] ${TAP}`}
               >
                 <Pencil className="h-3.5 w-3.5" /> Edit Profile
               </button>
               <button
                 onClick={onOpenSettings}
-                className={`inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 transition hover:border-slate-300 ${TAP}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-[11px] font-semibold text-[#F5F7FA] transition hover:bg-white/[0.08] ${TAP}`}
               >
                 <Settings className="h-3.5 w-3.5" /> Settings
               </button>
@@ -1456,7 +1378,7 @@ function HealthTab({
             </a>
             <a
               href={`tel:${trainer.phone}`}
-              className={`border border-slate-200 bg-white py-2.5 text-xs font-semibold text-slate-700 ${TAP} inline-flex items-center justify-center gap-2 rounded-xl`}
+              className={`border border-white/[0.08] bg-[#181B1F] py-2.5 text-xs font-semibold text-[#F5F7FA] ${TAP} inline-flex items-center justify-center gap-2 rounded-xl`}
             >
               <Phone className="h-3.5 w-3.5" /> Call
             </a>
@@ -1477,9 +1399,9 @@ function HealthTab({
         </p>
 
         <div className="mt-3 flex items-end gap-3">
-          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">
+          <p className="text-3xl font-extrabold tabular-nums tracking-tight text-[#F5F7FA]">
             {trend.latest !== null ? trend.latest.toFixed(1) : '—'}
-            <span className="ml-1 text-base font-bold text-slate-400">kg</span>
+            <span className="ml-1 text-base font-bold text-[#8A94A6]">kg</span>
           </p>
           {trend.delta !== null && trend.delta !== 0 && (
             <span
@@ -1991,13 +1913,13 @@ function StoreTab({ data, onFlash, onSaved }: TabProps) {
             {[...pending, ...history].slice(0, 6).map((entry) => {
               const meta = RESERVATION_LABEL[entry.status] ?? RESERVATION_LABEL.pending;
               return (
-                <li key={entry.id} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <li key={entry.id} className="rounded-xl border border-white/[0.07] bg-[#181B1F] p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-slate-800">
+                      <p className="truncate text-xs font-bold text-[#F5F7FA]">
                         {entry.product_name}
                       </p>
-                      <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                      <p className="mt-0.5 text-[11px] font-medium text-[#8A94A6]">
                         Qty {entry.quantity} · reserved {timeAgo(entry.created_at)}
                       </p>
                     </div>
@@ -2037,8 +1959,8 @@ function StoreTab({ data, onFlash, onSaved }: TabProps) {
                 onClick={() => setCategory(option)}
                 className={`rounded-xl border px-3 py-1.5 text-[11px] font-bold ${TAP} ${
                   active
-                    ? 'border-teal-600 bg-teal-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-600'
+                    ? 'border-[#F5F7FA] bg-[#F5F7FA] text-[#0A0B0D]'
+                    : 'border-white/[0.08] bg-[#121417] text-[#8A94A6]'
                 }`}
               >
                 {option === 'all' ? 'All' : meta?.label ?? option}
@@ -2070,9 +1992,9 @@ function StoreTab({ data, onFlash, onSaved }: TabProps) {
                 <ProductThumb item={item} Icon={Icon} />
 
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-slate-900">{item.name}</p>
+                  <p className="truncate text-sm font-bold text-[#F5F7FA]">{item.name}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className="rounded-lg bg-teal-50 px-2 py-0.5 text-xs font-bold text-teal-700">
+                    <span className="rounded-lg bg-[#10B981]/15 px-2 py-0.5 text-xs font-bold tabular-nums text-[#10B981]">
                       ₹{Number(item.selling_price).toLocaleString('en-IN')}
                     </span>
                     <span

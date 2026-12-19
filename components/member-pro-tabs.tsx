@@ -111,9 +111,9 @@ interface MemberProPanelProps {
   onFlash: (msg: string) => void;
 }
 
-const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
+const CARD = 'rounded-2xl border border-white/[0.07] bg-[#121417]';
 const INPUT =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15';
+  'w-full rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-sm text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981]';
 
 function playTimerBeep() {
   if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -307,7 +307,6 @@ export default function MemberProPanel({
     [currentDay, customExercises]
   );
 
-  // Initialize Hevy-style set rows for each exercise when day/plan/history changes
   useEffect(() => {
     if (activeExercises.length === 0) return;
     setSetTables((prev) => {
@@ -332,7 +331,6 @@ export default function MemberProPanel({
     });
   }, [activeExercises, historyMap]);
 
-  // Total session volume (sum(weight * reps) across completed sets) & PR count
   const sessionStats = useMemo(() => {
     let volumeKg = 0;
     let completedSets = 0;
@@ -656,41 +654,42 @@ export default function MemberProPanel({
 
   if (loading) {
     return (
-      <div className={`${CARD} p-6 text-center text-sm text-slate-500`}>
+      <div className={`${CARD} p-6 text-center text-sm text-[#8A94A6]`}>
         Loading {mode === 'workout' ? 'Workout' : 'Diet & Macros'}…
       </div>
     );
   }
 
-  // ---- Clean, Matte Native Paywall Strip (Zero Blur / Zero Dark Slabs) ----
+  // ---- Editorial Dark Pro Paywall Card (WHOOP / Apple Fitness style) -------
   if (!pro?.active) {
     return (
-      <section className={`${CARD} p-5 space-y-4`}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-              Vyroniq Member Add-on
-            </p>
-            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900">
-              Pro Plan · ₹49/mo
+      <section className={`${CARD} p-5 space-y-5`}>
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#10B981]">
+            VYRONIQ PRO
+          </p>
+          <div className="mt-1.5 flex items-baseline gap-1.5">
+            <h2 className="text-2xl font-bold tracking-tight tabular-nums text-[#F5F7FA]">
+              ₹49
             </h2>
+            <span className="text-sm font-medium text-[#8A94A6]">/ month</span>
           </div>
-          <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-            30 days
-          </span>
+          <p className="mt-1.5 text-xs leading-relaxed text-[#8A94A6]">
+            Personalized training splits, live set logger, and Indian macro tracking.
+          </p>
         </div>
 
-        <ul className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-700">
-          <li className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+        <ul className="divide-y divide-white/[0.06] border-y border-white/[0.06] text-[13px] text-[#F5F7FA]">
+          <li className="flex items-center gap-3 py-3">
+            <Dumbbell className="h-4 w-4 shrink-0 text-[#8A94A6]" />
             <span>Custom AI Workout Splits</span>
           </li>
-          <li className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <li className="flex items-center gap-3 py-3">
+            <Timer className="h-4 w-4 shrink-0 text-[#8A94A6]" />
             <span>Set-by-set Tracker &amp; Rest Timer</span>
           </li>
-          <li className="flex items-center gap-2.5">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          <li className="flex items-center gap-3 py-3">
+            <Utensils className="h-4 w-4 shrink-0 text-[#8A94A6]" />
             <span>Indian Diet &amp; Macro Counter</span>
           </li>
         </ul>
@@ -699,13 +698,13 @@ export default function MemberProPanel({
           type="button"
           disabled={checkoutBusy}
           onClick={() => void handleCheckout()}
-          className="inline-flex w-full items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+          className="inline-flex w-full items-center justify-center rounded-xl bg-[#F5F7FA] px-4 py-3 text-sm font-semibold text-[#0A0B0D] transition hover:bg-white disabled:opacity-60"
         >
           {checkoutBusy ? 'Starting checkout…' : 'Activate Pro · ₹49/mo'}
         </button>
 
         {pro?.status === 'pending' && (
-          <p className="text-center text-xs font-medium text-amber-700">
+          <p className="text-center text-xs font-medium text-amber-400">
             Payment pending confirmation. Tap refresh once paid.
           </p>
         )}
@@ -730,16 +729,16 @@ export default function MemberProPanel({
   return (
     <div className="space-y-4">
       {/* Pro Active Strip */}
-      <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs">
-        <div className="flex items-center gap-2 font-semibold text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+      <div className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#121417] px-3.5 py-2.5 text-xs">
+        <div className="flex items-center gap-2 font-medium text-[#F5F7FA]">
+          <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
           <span>Pro active until {proExpiryLabel}</span>
         </div>
         <button
           type="button"
           disabled={checkoutBusy}
           onClick={() => void handleCheckout()}
-          className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+          className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1 text-[11px] font-semibold text-[#F5F7FA] hover:bg-white/[0.08]"
         >
           Renew ₹49
         </button>
@@ -750,25 +749,25 @@ export default function MemberProPanel({
           {/* Live Session Summary Bar */}
           <section className={`${CARD} px-4 py-3`}>
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-5">
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
                     Volume
                   </p>
-                  <p className="text-sm font-bold tabular-nums text-slate-900">
+                  <p className="text-sm font-bold tabular-nums text-[#F5F7FA]">
                     {sessionStats.volumeKg.toLocaleString('en-IN')} kg
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
                     Sets
                   </p>
-                  <p className="text-sm font-bold tabular-nums text-slate-900">
+                  <p className="text-sm font-bold tabular-nums text-[#F5F7FA]">
                     {sessionStats.completedSets}
                   </p>
                 </div>
                 {sessionStats.prCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#10B981]">
                     <Award className="h-3 w-3" />
                     {sessionStats.prCount} PR{sessionStats.prCount > 1 ? 's' : ''}
                   </span>
@@ -777,9 +776,9 @@ export default function MemberProPanel({
               <button
                 type="button"
                 onClick={() => setShowProfileForm((v) => !v)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1.5 text-xs font-semibold text-[#F5F7FA] hover:bg-white/[0.08]"
               >
-                {showProfileForm ? 'Hide Split Setup' : workoutPlan ? 'Edit Split' : 'Setup Split'}
+                {showProfileForm ? 'Hide Split' : workoutPlan ? 'Edit Split' : 'Setup Split'}
               </button>
             </div>
           </section>
@@ -787,14 +786,14 @@ export default function MemberProPanel({
           {/* Collapsible Split Setup Form */}
           {showProfileForm && (
             <section className={`${CARD} p-4`}>
-              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Dumbbell className="h-4 w-4 text-emerald-600" />
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
+                <Dumbbell className="h-4 w-4 text-[#10B981]" />
                 Routine Setup
               </h3>
               <form onSubmit={handleGenerateWorkout} className="mt-3 space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Goal
                     </label>
                     <select value={goal} onChange={(e) => setGoal(e.target.value)} className={INPUT}>
@@ -806,7 +805,7 @@ export default function MemberProPanel({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Experience
                     </label>
                     <select value={experience} onChange={(e) => setExperience(e.target.value)} className={INPUT}>
@@ -818,7 +817,7 @@ export default function MemberProPanel({
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Weight (kg)
                     </label>
                     <input
@@ -831,7 +830,7 @@ export default function MemberProPanel({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Height (cm)
                     </label>
                     <input
@@ -844,7 +843,7 @@ export default function MemberProPanel({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Days/Wk
                     </label>
                     <select value={daysPerWeek} onChange={(e) => setDaysPerWeek(e.target.value)} className={INPUT}>
@@ -858,7 +857,7 @@ export default function MemberProPanel({
                 <button
                   type="submit"
                   disabled={generatingWorkout}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#F5F7FA] px-4 py-2.5 text-sm font-semibold text-[#0A0B0D] hover:bg-white disabled:opacity-60"
                 >
                   <RefreshCw className={`h-4 w-4 ${generatingWorkout ? 'animate-spin' : ''}`} />
                   {generatingWorkout ? 'Generating Routine…' : workoutPlan ? 'Regenerate Routine' : 'Generate Routine'}
@@ -867,12 +866,12 @@ export default function MemberProPanel({
             </section>
           )}
 
-          {/* Day Selector & Hevy-style Set Table */}
+          {/* Day Selector */}
           {workoutPlan && days.length > 0 && currentDay && (
             <section className={`${CARD} p-4 space-y-3`}>
               <div>
-                <p className="text-xs font-bold text-slate-900">{workoutPlan.plan_json.split_name}</p>
-                <p className="text-[11px] text-slate-500">{currentDay.focus}</p>
+                <p className="text-xs font-bold text-[#F5F7FA]">{workoutPlan.plan_json.split_name}</p>
+                <p className="text-[11px] text-[#8A94A6]">{currentDay.focus}</p>
               </div>
 
               <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -883,8 +882,8 @@ export default function MemberProPanel({
                     onClick={() => setActiveDayIdx(idx)}
                     className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                       idx === activeDayIdx
-                        ? 'bg-slate-900 text-white'
-                        : 'border border-slate-200 bg-white text-slate-600'
+                        ? 'bg-[#F5F7FA] text-[#0A0B0D]'
+                        : 'border border-white/[0.08] bg-[#181B1F] text-[#8A94A6]'
                     }`}
                   >
                     {d.day}
@@ -894,7 +893,7 @@ export default function MemberProPanel({
             </section>
           )}
 
-          {/* Interactive Exercise Set Tables */}
+          {/* Hevy-style Set Tables */}
           <div className="space-y-3">
             {activeExercises.map((ex) => {
               const prev = historyMap[ex.name];
@@ -903,8 +902,8 @@ export default function MemberProPanel({
                 <section key={ex.name} className={`${CARD} p-4 space-y-2.5`}>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h4 className="text-sm font-bold text-slate-900">{ex.name}</h4>
-                      <p className="text-[11px] text-slate-500">
+                      <h4 className="text-sm font-bold text-[#F5F7FA]">{ex.name}</h4>
+                      <p className="text-[11px] tabular-nums text-[#8A94A6]">
                         Target {ex.sets} × {ex.reps} · Rest {ex.rest_seconds}s
                         {prev ? ` · Best ${prev.best_weight_kg}kg` : ''}
                       </p>
@@ -912,14 +911,13 @@ export default function MemberProPanel({
                     <button
                       type="button"
                       onClick={() => startRestTimer(ex.rest_seconds)}
-                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700"
+                      className="shrink-0 rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium tabular-nums text-[#8A94A6] hover:text-[#F5F7FA]"
                     >
                       Timer {ex.rest_seconds}s
                     </button>
                   </div>
 
-                  {/* Set Table Header */}
-                  <div className="grid grid-cols-12 gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="grid grid-cols-12 gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
                     <span className="col-span-2 text-center">Set</span>
                     <span className="col-span-3">Previous</span>
                     <span className="col-span-3 text-center">kg</span>
@@ -932,18 +930,18 @@ export default function MemberProPanel({
                       <div
                         key={row.setNumber}
                         className={`grid grid-cols-12 items-center gap-1.5 rounded-xl px-1.5 py-1 transition ${
-                          row.completed ? 'bg-emerald-50/70' : 'bg-slate-50/60'
+                          row.completed ? 'bg-[#10B981]/10' : 'bg-[#181B1F]/70'
                         }`}
                       >
-                        <div className="col-span-2 flex items-center justify-center gap-1 text-xs font-bold text-slate-700">
+                        <div className="col-span-2 flex items-center justify-center gap-1 text-xs font-bold tabular-nums text-[#F5F7FA]">
                           <span>{row.setNumber}</span>
                           {row.isPr && (
-                            <span className="rounded bg-amber-100 px-1 text-[9px] font-bold text-amber-800">
+                            <span className="rounded bg-[#10B981]/20 px-1 text-[9px] font-bold text-[#10B981]">
                               PR
                             </span>
                           )}
                         </div>
-                        <div className="col-span-3 truncate text-[11px] text-slate-500">
+                        <div className="col-span-3 truncate text-[11px] tabular-nums text-[#8A94A6]">
                           {prev ? `${prev.last_weight_kg}kg × ${prev.last_reps}` : '—'}
                         </div>
                         <div className="col-span-3">
@@ -954,7 +952,7 @@ export default function MemberProPanel({
                             value={row.kg}
                             onChange={(e) => updateSetField(ex.name, idx, 'kg', e.target.value)}
                             placeholder={prev ? String(prev.last_weight_kg) : '0'}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                            className="w-full rounded-lg border border-white/[0.08] bg-[#0A0B0D] px-2 py-1.5 text-center text-xs font-semibold tabular-nums text-[#F5F7FA] outline-none focus:border-[#10B981]"
                           />
                         </div>
                         <div className="col-span-2">
@@ -964,7 +962,7 @@ export default function MemberProPanel({
                             value={row.reps}
                             onChange={(e) => updateSetField(ex.name, idx, 'reps', e.target.value)}
                             placeholder={prev ? String(prev.last_reps) : '10'}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                            className="w-full rounded-lg border border-white/[0.08] bg-[#0A0B0D] px-1.5 py-1.5 text-center text-xs font-semibold tabular-nums text-[#F5F7FA] outline-none focus:border-[#10B981]"
                           />
                         </div>
                         <div className="col-span-2 flex justify-center">
@@ -975,8 +973,8 @@ export default function MemberProPanel({
                             aria-label={`Complete set ${row.setNumber}`}
                             className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                               row.completed
-                                ? 'border-emerald-600 bg-emerald-600 text-white'
-                                : 'border-slate-200 bg-white text-slate-500 hover:border-emerald-500 hover:text-emerald-600'
+                                ? 'border-[#10B981] bg-[#10B981] text-[#0A0B0D]'
+                                : 'border-white/[0.1] bg-[#121417] text-[#8A94A6] hover:border-[#10B981] hover:text-[#F5F7FA]'
                             }`}
                           >
                             <Check className="h-4 w-4" />
@@ -989,7 +987,7 @@ export default function MemberProPanel({
                   <button
                     type="button"
                     onClick={() => addSetRow(ex)}
-                    className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-200 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                    className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-white/[0.1] py-1.5 text-xs font-semibold text-[#8A94A6] hover:text-[#F5F7FA]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add Set
@@ -1005,11 +1003,11 @@ export default function MemberProPanel({
               value={newExerciseName}
               onChange={(e) => setNewExerciseName(e.target.value)}
               placeholder="Add exercise (e.g. Cable Flyes)"
-              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+              className="flex-1 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-xs text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981]"
             />
             <button
               type="submit"
-              className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white"
+              className="rounded-xl bg-[#F5F7FA] px-3.5 py-2 text-xs font-semibold text-[#0A0B0D]"
             >
               Add
             </button>
@@ -1018,10 +1016,10 @@ export default function MemberProPanel({
           {/* Sticky Bottom Rest Timer Strip */}
           {(timerSeconds > 0 || timerRunning) && (
             <div className="fixed inset-x-0 bottom-[68px] z-30 mx-auto max-w-md px-4">
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-900 px-4 py-2.5 text-white shadow-lg">
+              <div className="flex items-center justify-between rounded-xl border border-white/[0.12] bg-[#181B1F] px-4 py-2.5 text-[#F5F7FA] shadow-lg">
                 <div className="flex items-center gap-2">
-                  <Timer className="h-4 w-4 text-emerald-400" />
-                  <span className="text-xs font-medium text-slate-300">Rest</span>
+                  <Timer className="h-4 w-4 text-[#10B981]" />
+                  <span className="text-xs font-medium text-[#8A94A6]">Rest</span>
                   <span className="font-mono text-base font-bold tabular-nums">
                     {Math.floor(timerSeconds / 60)}:{String(timerSeconds % 60).padStart(2, '0')}
                   </span>
@@ -1030,14 +1028,14 @@ export default function MemberProPanel({
                   <button
                     type="button"
                     onClick={() => setTimerSeconds((s) => Math.max(0, s - 15))}
-                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200"
+                    className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#F5F7FA]"
                   >
                     -15s
                   </button>
                   <button
                     type="button"
                     onClick={() => setTimerSeconds((s) => s + 15)}
-                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200"
+                    className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#F5F7FA]"
                   >
                     +15s
                   </button>
@@ -1047,7 +1045,7 @@ export default function MemberProPanel({
                       setTimerRunning(false);
                       setTimerSeconds(0);
                     }}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white"
+                    className="rounded-lg bg-[#10B981] px-2.5 py-1 text-xs font-semibold text-[#0A0B0D]"
                   >
                     Skip
                   </button>
@@ -1061,31 +1059,31 @@ export default function MemberProPanel({
           {/* Daily Macro Progress */}
           <section className={`${CARD} p-4 space-y-3`}>
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Flame className="h-4 w-4 text-emerald-600" />
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
+                <Flame className="h-4 w-4 text-[#10B981]" />
                 Today&apos;s Nutrition
               </h3>
-              <span className="text-xs font-semibold text-slate-600">
+              <span className="text-xs font-semibold tabular-nums text-[#8A94A6]">
                 {totals.calories} / {dietPlan?.target_calories ?? 2200} kcal
               </span>
             </div>
 
             {[
-              { label: 'Calories', val: totals.calories, target: dietPlan?.target_calories ?? 2200, unit: 'kcal', color: 'bg-emerald-600' },
-              { label: 'Protein', val: totals.protein_g, target: dietPlan?.target_protein_g ?? 130, unit: 'g', color: 'bg-teal-600' },
-              { label: 'Carbs', val: totals.carbs_g, target: dietPlan?.target_carbs_g ?? 240, unit: 'g', color: 'bg-sky-600' },
-              { label: 'Fats', val: totals.fats_g, target: dietPlan?.target_fats_g ?? 60, unit: 'g', color: 'bg-amber-500' },
+              { label: 'Calories', val: totals.calories, target: dietPlan?.target_calories ?? 2200, unit: 'kcal', color: 'bg-[#10B981]' },
+              { label: 'Protein', val: totals.protein_g, target: dietPlan?.target_protein_g ?? 130, unit: 'g', color: 'bg-emerald-400' },
+              { label: 'Carbs', val: totals.carbs_g, target: dietPlan?.target_carbs_g ?? 240, unit: 'g', color: 'bg-sky-400' },
+              { label: 'Fats', val: totals.fats_g, target: dietPlan?.target_fats_g ?? 60, unit: 'g', color: 'bg-amber-400' },
             ].map((bar) => {
               const pct = Math.min(100, Math.round((bar.val / Math.max(1, bar.target)) * 100));
               return (
                 <div key={bar.label} className="space-y-1">
-                  <div className="flex justify-between text-[11px] font-medium text-slate-600">
+                  <div className="flex justify-between text-[11px] font-medium text-[#8A94A6]">
                     <span>{bar.label}</span>
-                    <span className="tabular-nums">
+                    <span className="tabular-nums text-[#F5F7FA]">
                       {bar.val} / {bar.target} {bar.unit}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                     <div className={`h-full rounded-full ${bar.color}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
@@ -1095,8 +1093,8 @@ export default function MemberProPanel({
 
           {/* Indian Diet Preset & Meal Plan */}
           <section className={`${CARD} p-4 space-y-3`}>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Utensils className="h-4 w-4 text-emerald-600" />
+            <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
+              <Utensils className="h-4 w-4 text-[#10B981]" />
               Indian Meal Plan
             </h3>
             <div className="grid grid-cols-3 gap-1.5">
@@ -1111,8 +1109,8 @@ export default function MemberProPanel({
                   onClick={() => setDietType(opt.id as 'veg' | 'eggetarian' | 'non_veg')}
                   className={`rounded-xl py-2 text-xs font-semibold transition ${
                     dietType === opt.id
-                      ? 'bg-slate-900 text-white'
-                      : 'border border-slate-200 bg-white text-slate-600'
+                      ? 'bg-[#F5F7FA] text-[#0A0B0D]'
+                      : 'border border-white/[0.08] bg-[#181B1F] text-[#8A94A6]'
                   }`}
                 >
                   {opt.label}
@@ -1123,23 +1121,23 @@ export default function MemberProPanel({
               type="button"
               disabled={generatingDiet}
               onClick={() => void handleGenerateDiet()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2 text-xs font-semibold text-[#0A0B0D] hover:bg-emerald-400 disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${generatingDiet ? 'animate-spin' : ''}`} />
               {generatingDiet ? 'Building Meal Plan…' : 'Generate Indian Diet Plan'}
             </button>
 
             {dietPlan?.meals_json && dietPlan.meals_json.length > 0 && (
-              <div className="space-y-2 pt-1">
+              <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
                 {dietPlan.meals_json.map((meal) => (
-                  <div key={meal.slot} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-900">
+                  <div key={meal.slot} className="py-3">
+                    <div className="flex items-center justify-between text-xs font-bold text-[#F5F7FA]">
                       <span>{meal.title}</span>
-                      <span className="text-emerald-700">
+                      <span className="tabular-nums text-[#10B981]">
                         {meal.calories} kcal · {meal.protein_g}g P
                       </span>
                     </div>
-                    <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
+                    <ul className="mt-1 space-y-0.5 text-[11px] text-[#8A94A6]">
                       {meal.items.map((it) => (
                         <li key={it}>• {it}</li>
                       ))}
@@ -1153,11 +1151,11 @@ export default function MemberProPanel({
           {/* Quick-Add Indian Foods */}
           <section className={`${CARD} p-4 space-y-3`}>
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">Quick-Add Indian Foods</h3>
+              <h3 className="text-sm font-bold text-[#F5F7FA]">Quick-Add Indian Foods</h3>
               <select
                 value={mealSlot}
                 onChange={(e) => setMealSlot(e.target.value as 'breakfast' | 'lunch' | 'snack' | 'dinner')}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700"
+                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-xs font-medium text-[#F5F7FA]"
               >
                 <option value="breakfast">Breakfast</option>
                 <option value="lunch">Lunch</option>
@@ -1173,25 +1171,25 @@ export default function MemberProPanel({
                   type="button"
                   disabled={loggingFood}
                   onClick={() => void handleQuickAddFood(item)}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left transition hover:bg-slate-50 disabled:opacity-50"
+                  className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#181B1F] px-2.5 py-2 text-left transition hover:bg-white/[0.08] disabled:opacity-50"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-slate-900">{item.name}</p>
-                    <p className="text-[10px] text-slate-500">
+                    <p className="truncate text-xs font-semibold text-[#F5F7FA]">{item.name}</p>
+                    <p className="text-[10px] tabular-nums text-[#8A94A6]">
                       {item.quantity_label} · {item.calories} kcal · {item.protein_g}g P
                     </p>
                   </div>
-                  <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <Plus className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
                 </button>
               ))}
             </div>
 
-            <form onSubmit={handleCustomFoodSubmit} className="grid grid-cols-4 gap-1.5 border-t border-slate-100 pt-2">
+            <form onSubmit={handleCustomFoodSubmit} className="grid grid-cols-4 gap-1.5 border-t border-white/[0.06] pt-2">
               <input
                 value={customFoodName}
                 onChange={(e) => setCustomFoodName(e.target.value)}
                 placeholder="Custom food"
-                className="col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                className="col-span-2 rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1.5 text-xs text-[#F5F7FA] placeholder:text-[#8A94A6]"
               />
               <input
                 type="number"
@@ -1199,7 +1197,7 @@ export default function MemberProPanel({
                 value={customFoodCal}
                 onChange={(e) => setCustomFoodCal(e.target.value)}
                 placeholder="kcal"
-                className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1.5 text-xs tabular-nums text-[#F5F7FA] placeholder:text-[#8A94A6]"
               />
               <div className="flex gap-1">
                 <input
@@ -1208,12 +1206,12 @@ export default function MemberProPanel({
                   value={customFoodPro}
                   onChange={(e) => setCustomFoodPro(e.target.value)}
                   placeholder="P(g)"
-                  className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1.5 text-xs tabular-nums text-[#F5F7FA] placeholder:text-[#8A94A6]"
                 />
                 <button
                   type="submit"
                   disabled={loggingFood}
-                  className="rounded-lg bg-slate-900 px-2.5 text-xs font-semibold text-white"
+                  className="rounded-lg bg-[#F5F7FA] px-2.5 text-xs font-semibold text-[#0A0B0D]"
                 >
                   Add
                 </button>
@@ -1221,24 +1219,21 @@ export default function MemberProPanel({
             </form>
 
             {nutritionLogs.length > 0 && (
-              <div className="space-y-1.5 border-t border-slate-100 pt-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Logged Today
-                </p>
+              <div className="divide-y divide-white/[0.06] border-t border-white/[0.06] pt-1">
                 {nutritionLogs.map((log) => (
-                  <div key={log.id} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs">
+                  <div key={log.id} className="flex items-center justify-between py-2 text-xs">
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-slate-800">
+                      <p className="truncate font-medium text-[#F5F7FA]">
                         {log.food_name} {log.quantity_label ? `(${log.quantity_label})` : ''}
                       </p>
-                      <p className="text-[10px] text-slate-500">
+                      <p className="text-[10px] tabular-nums text-[#8A94A6]">
                         {log.meal_slot} · {log.calories} kcal · {log.protein_g}g protein
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleDeleteFood(log.id)}
-                      className="p-1 text-slate-400 hover:text-rose-600"
+                      className="p-1 text-[#8A94A6] hover:text-rose-400"
                       title="Delete entry"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
