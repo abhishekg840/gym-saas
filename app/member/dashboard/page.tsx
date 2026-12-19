@@ -73,14 +73,13 @@ import {
 // =============================================================================
 // Shell constants — the whole member app is one light surface
 // =============================================================================
-type TabId = 'home' | 'health' | 'workout_ai' | 'diet_macros' | 'training' | 'store';
+type TabId = 'home' | 'workout' | 'diet' | 'progress' | 'store';
 
 const TABS: { id: TabId; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'health', label: 'Health', icon: User },
-  { id: 'workout_ai', label: 'Workout AI', icon: Dumbbell },
-  { id: 'diet_macros', label: 'Diet', icon: Utensils },
-  { id: 'training', label: 'Log', icon: Timer },
+  { id: 'workout', label: 'Workout', icon: Dumbbell },
+  { id: 'diet', label: 'Diet', icon: Utensils },
+  { id: 'progress', label: 'Progress', icon: TrendingUp },
   { id: 'store', label: 'Store', icon: Store },
 ];
 
@@ -636,8 +635,8 @@ export default function MemberDashboard() {
         />
       )}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-md items-center justify-between px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             {/* Tapping the header avatar opens the profile sheet — the same
                 Instagram-style uploader the Health tab carries, so there is one
                 implementation of the photo rules. */}
@@ -647,7 +646,7 @@ export default function MemberDashboard() {
               aria-label="Open your profile"
               className={`shrink-0 rounded-full ring-2 ring-white shadow-sm ${TAP}`}
             >
-              <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-teal-500 to-teal-700 text-xs font-extrabold text-white">
+              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-teal-500 to-teal-700 text-xs font-extrabold text-white">
                 {avatarUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -667,18 +666,14 @@ export default function MemberDashboard() {
               </span>
             </button>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold tracking-tight">{displayName}</p>
+              <p className="text-sm font-bold leading-snug tracking-tight text-slate-900">{displayName}</p>
               <p className="truncate text-[11px] font-medium text-slate-500">
                 {handle ? `@${handle}` : pass?.tenant_name ?? 'Member app'}
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {/* ---- Live gym crowd (Phase 12) -------------------------------
-                A member deciding whether to drive over wants to know if the floor
-                is packed, not a raw integer, so the badge leads with the
-                Quiet/Moderate/Busy sentiment. */}
-            <LiveCrowdCard tenantId={session?.tenantId ?? null} variant="badge" />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <LiveCrowdCard tenantId={session?.tenantId ?? pass?.tenant_id ?? data?.tenant_id ?? null} variant="badge" />
 
             {/* ---- Back to Owner Console (Phase 12) ----------------------
                 Only rendered when this member ALSO holds a staff account, which
@@ -738,7 +733,7 @@ export default function MemberDashboard() {
             onRetry={retryPass}
           />
         )}
-        {tab === 'health' && data && (
+        {tab === 'progress' && data && (
           <HealthTab
             data={data}
             onFlash={flash}
@@ -754,7 +749,7 @@ export default function MemberDashboard() {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
-        {tab === 'workout_ai' && (
+        {tab === 'workout' && (
           <MemberProPanel
             mode="workout"
             tenantId={data?.tenant_id || pass?.tenant_id || session?.tenantId || null}
@@ -762,16 +757,13 @@ export default function MemberDashboard() {
             onFlash={flash}
           />
         )}
-        {tab === 'diet_macros' && (
+        {tab === 'diet' && (
           <MemberProPanel
             mode="diet"
             tenantId={data?.tenant_id || pass?.tenant_id || session?.tenantId || null}
             memberId={memberId || null}
             onFlash={flash}
           />
-        )}
-        {tab === 'training' && data && (
-          <TrainingTab data={data} onFlash={flash} onSaved={refresh} />
         )}
         {tab === 'store' && data && <StoreTab data={data} onFlash={flash} onSaved={refresh} />}
       </main>
@@ -884,8 +876,8 @@ export default function MemberDashboard() {
         </div>
       )}
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white">
-        <div className="mx-auto grid max-w-md grid-cols-6">
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto grid max-w-md grid-cols-5">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
@@ -893,12 +885,15 @@ export default function MemberDashboard() {
                 key={id}
                 onClick={() => setTab(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center gap-1 py-2.5 ${TAP} ${
-                  active ? 'text-teal-600' : 'text-slate-400'
+                className={`relative flex flex-col items-center gap-1 py-2.5 ${TAP} ${
+                  active ? 'text-emerald-600' : 'text-slate-400'
                 }`}
               >
+                {active && (
+                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-emerald-600" />
+                )}
                 <Icon className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">{label}</span>
+                <span className="text-[11px] font-semibold">{label}</span>
               </button>
             );
           })}

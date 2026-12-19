@@ -2,15 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
+  Check,
   CheckCircle2,
   Dumbbell,
   Flame,
-  Lock,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Timer,
   Trash2,
   Utensils,
@@ -55,6 +53,15 @@ interface ExerciseHistoryEntry {
   last_reps: number;
   best_weight_kg: number;
   last_logged_at: string;
+}
+
+interface SetRowState {
+  setNumber: number;
+  kg: string;
+  reps: string;
+  completed: boolean;
+  saving?: boolean;
+  isPr?: boolean;
 }
 
 interface DietMeal {
@@ -106,7 +113,7 @@ interface MemberProPanelProps {
 
 const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
 const INPUT =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15';
+  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15';
 
 function playTimerBeep() {
   if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -114,7 +121,9 @@ function playTimerBeep() {
   }
   if (typeof window === 'undefined') return;
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const osc = ctx.createOscillator();
@@ -127,7 +136,7 @@ function playTimerBeep() {
     osc.start();
     osc.stop(ctx.currentTime + 0.25);
   } catch {
-    // Ignore audio errors when autoplay policy blocks sound
+    // Ignore autoplay-blocked audio
   }
 }
 
@@ -141,7 +150,7 @@ export default function MemberProPanel({
   const [loading, setLoading] = useState(true);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
 
-  // Workout AI state
+  // Workout state
   const [goal, setGoal] = useState('muscle_gain');
   const [experience, setExperience] = useState('intermediate');
   const [weightKg, setWeightKg] = useState('70');
@@ -149,14 +158,15 @@ export default function MemberProPanel({
   const [daysPerWeek, setDaysPerWeek] = useState('4');
   const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlanRow | null>(null);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
+  const [showProfileForm, setShowProfileForm] = useState(false);
   const [generatingWorkout, setGeneratingWorkout] = useState(false);
   const [historyMap, setHistoryMap] = useState<Record<string, ExerciseHistoryEntry>>({});
-  const [setInputs, setSetInputs] = useState<Record<string, { set: string; reps: string; weight: string }>>({});
-  const [loggingExercise, setLoggingExercise] = useState<string | null>(null);
+  const [setTables, setSetTables] = useState<Record<string, SetRowState[]>>({});
+  const [customExercises, setCustomExercises] = useState<GeneratedExercise[]>([]);
+  const [newExerciseName, setNewExerciseName] = useState('');
 
-  // Rest timer state
+  // Sticky rest timer state
   const [timerSeconds, setTimerSeconds] = useState(0);
-  const [timerBase, setTimerBase] = useState(90);
   const [timerRunning, setTimerRunning] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -218,6 +228,7 @@ export default function MemberProPanel({
           };
           if (planRes.ok && planJson.ok) {
             setWorkoutPlan(planJson.plan ?? null);
+            if (!planJson.plan) setShowProfileForm(true);
             if (planJson.profile) {
               if (planJson.profile.weight_kg) setWeightKg(String(planJson.profile.weight_kg));
               if (planJson.profile.height_cm) setHeightCm(String(planJson.profile.height_cm));
@@ -267,7 +278,7 @@ export default function MemberProPanel({
     void loadProData();
   }, [loadProData]);
 
-  // Rest timer countdown
+  // Countdown rest timer
   useEffect(() => {
     if (!timerRunning) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -278,7 +289,7 @@ export default function MemberProPanel({
         if (prev <= 1) {
           setTimerRunning(false);
           playTimerBeep();
-          onFlash('Rest complete — ready for your next set!');
+          onFlash('Rest finished — next set!');
           return 0;
         }
         return prev - 1;
@@ -289,10 +300,59 @@ export default function MemberProPanel({
     };
   }, [timerRunning, onFlash]);
 
+  const days = workoutPlan?.plan_json?.days ?? [];
+  const currentDay = days[activeDayIdx] ?? days[0] ?? null;
+  const activeExercises = useMemo(
+    () => [...(currentDay?.exercises ?? []), ...customExercises],
+    [currentDay, customExercises]
+  );
+
+  // Initialize Hevy-style set rows for each exercise when day/plan/history changes
+  useEffect(() => {
+    if (activeExercises.length === 0) return;
+    setSetTables((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const ex of activeExercises) {
+        if (!next[ex.name]) {
+          const prevHist = historyMap[ex.name];
+          const defaultKg = prevHist ? String(prevHist.last_weight_kg) : '';
+          const defaultReps = prevHist ? String(prevHist.last_reps) : '';
+          const count = Math.max(1, ex.sets || 3);
+          next[ex.name] = Array.from({ length: count }, (_, idx) => ({
+            setNumber: idx + 1,
+            kg: defaultKg,
+            reps: defaultReps,
+            completed: false,
+          }));
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeExercises, historyMap]);
+
+  // Total session volume (sum(weight * reps) across completed sets) & PR count
+  const sessionStats = useMemo(() => {
+    let volumeKg = 0;
+    let completedSets = 0;
+    let prCount = 0;
+    for (const rows of Object.values(setTables)) {
+      for (const r of rows) {
+        if (r.completed) {
+          completedSets += 1;
+          const w = Number(r.kg) || 0;
+          const reps = Number(r.reps) || 0;
+          volumeKg += w * reps;
+          if (r.isPr) prCount += 1;
+        }
+      }
+    }
+    return { volumeKg: Math.round(volumeKg), completedSets, prCount };
+  }, [setTables]);
+
   function startRestTimer(seconds: number) {
-    const safe = Math.max(15, seconds);
-    setTimerBase(safe);
-    setTimerSeconds(safe);
+    setTimerSeconds(Math.max(15, seconds));
     setTimerRunning(true);
   }
 
@@ -314,15 +374,15 @@ export default function MemberProPanel({
         error?: string;
       };
       if (!res.ok || !json.ok) {
-        onFlash(json.error ?? 'Could not start Pro checkout.');
+        onFlash(json.error ?? 'Could not start checkout.');
         return;
       }
       if (json.mode === 'cashfree' && json.payment_session_id) {
         await openCashfreeCheckout(json.payment_session_id, json.cashfree_env ?? 'sandbox');
         await loadProData();
-        onFlash('Payment submitted — Pro unlocks automatically once confirmed.');
+        onFlash('Payment submitted — Pro activates once confirmed.');
       } else {
-        onFlash(json.message ?? 'Order created. Complete payment to unlock Pro.');
+        onFlash(json.message ?? 'Order recorded. Complete payment to activate Pro.');
         await loadProData();
       }
     } catch (err) {
@@ -357,7 +417,9 @@ export default function MemberProPanel({
       }
       setWorkoutPlan(json.plan);
       setActiveDayIdx(0);
-      onFlash('Workout plan updated.');
+      setShowProfileForm(false);
+      setSetTables({});
+      onFlash('Workout routine ready.');
     } catch {
       onFlash('Could not generate workout plan.');
     } finally {
@@ -365,13 +427,49 @@ export default function MemberProPanel({
     }
   }
 
-  async function handleLogSet(ex: GeneratedExercise) {
-    const current = setInputs[ex.name] ?? {
-      set: '1',
-      reps: '10',
-      weight: String(historyMap[ex.name]?.last_weight_kg ?? 20),
-    };
-    setLoggingExercise(ex.name);
+  function updateSetField(exName: string, idx: number, field: 'kg' | 'reps', value: string) {
+    setSetTables((prev) => {
+      const rows = [...(prev[exName] ?? [])];
+      if (!rows[idx]) return prev;
+      rows[idx] = { ...rows[idx], [field]: value };
+      return { ...prev, [exName]: rows };
+    });
+  }
+
+  function addSetRow(ex: GeneratedExercise) {
+    setSetTables((prev) => {
+      const rows = [...(prev[ex.name] ?? [])];
+      const last = rows[rows.length - 1];
+      rows.push({
+        setNumber: rows.length + 1,
+        kg: last?.kg ?? '',
+        reps: last?.reps ?? '',
+        completed: false,
+      });
+      return { ...prev, [ex.name]: rows };
+    });
+  }
+
+  async function completeSetRow(ex: GeneratedExercise, idx: number) {
+    const rows = setTables[ex.name] ?? [];
+    const target = rows[idx];
+    if (!target || target.saving) return;
+
+    const prevHist = historyMap[ex.name];
+    const weightVal = Number(target.kg || prevHist?.last_weight_kg || 0);
+    const repsVal = Number.parseInt(target.reps || String(prevHist?.last_reps || 10), 10);
+
+    if (!Number.isFinite(repsVal) || repsVal <= 0) {
+      onFlash('Enter reps before completing a set.');
+      return;
+    }
+
+    setSetTables((prev) => {
+      const nextRows = [...(prev[ex.name] ?? [])];
+      nextRows[idx] = { ...nextRows[idx], saving: true };
+      return { ...prev, [ex.name]: nextRows };
+    });
+
     try {
       const res = await fetch('/api/member/pro/workout/logs', {
         method: 'POST',
@@ -382,40 +480,75 @@ export default function MemberProPanel({
           member_id: memberId,
           plan_id: workoutPlan?.id ?? null,
           exercise_name: ex.name,
-          set_number: Number(current.set) || 1,
-          reps: Number(current.reps) || 10,
-          weight_kg: Number(current.weight) || 0,
+          set_number: target.setNumber,
+          reps: repsVal,
+          weight_kg: weightVal,
           rest_seconds: ex.rest_seconds,
         }),
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !json.ok) {
-        onFlash(json.error ?? 'Could not log set.');
+        onFlash(json.error ?? 'Could not save set.');
+        setSetTables((prev) => {
+          const nextRows = [...(prev[ex.name] ?? [])];
+          nextRows[idx] = { ...nextRows[idx], saving: false };
+          return { ...prev, [ex.name]: nextRows };
+        });
         return;
       }
+
+      const prevBest = prevHist?.best_weight_kg ?? 0;
+      const isPr = weightVal > 0 && weightVal > prevBest;
+
+      setSetTables((prev) => {
+        const nextRows = [...(prev[ex.name] ?? [])];
+        nextRows[idx] = {
+          ...nextRows[idx],
+          kg: String(weightVal),
+          reps: String(repsVal),
+          completed: true,
+          saving: false,
+          isPr,
+        };
+        return { ...prev, [ex.name]: nextRows };
+      });
+
       setHistoryMap((prev) => ({
         ...prev,
         [ex.name]: {
-          last_weight_kg: Number(current.weight) || 0,
-          last_reps: Number(current.reps) || 10,
-          best_weight_kg: Math.max(prev[ex.name]?.best_weight_kg ?? 0, Number(current.weight) || 0),
+          last_weight_kg: weightVal,
+          last_reps: repsVal,
+          best_weight_kg: Math.max(prevBest, weightVal),
           last_logged_at: new Date().toISOString(),
         },
       }));
-      setSetInputs((prev) => ({
-        ...prev,
-        [ex.name]: {
-          ...current,
-          set: String((Number(current.set) || 1) + 1),
-        },
-      }));
+
       startRestTimer(ex.rest_seconds || 90);
-      onFlash(`Logged ${ex.name} · Rest timer started`);
     } catch {
-      onFlash('Could not log set.');
-    } finally {
-      setLoggingExercise(null);
+      onFlash('Could not save set.');
+      setSetTables((prev) => {
+        const nextRows = [...(prev[ex.name] ?? [])];
+        nextRows[idx] = { ...nextRows[idx], saving: false };
+        return { ...prev, [ex.name]: nextRows };
+      });
     }
+  }
+
+  function handleAddCustomExercise(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = newExerciseName.trim();
+    if (!clean) return;
+    setCustomExercises((prev) => [
+      ...prev,
+      {
+        name: clean,
+        sets: 3,
+        reps: '8-12',
+        suggested_load: 'Custom',
+        rest_seconds: 90,
+      },
+    ]);
+    setNewExerciseName('');
   }
 
   async function handleGenerateDiet() {
@@ -435,13 +568,13 @@ export default function MemberProPanel({
       });
       const json = (await res.json()) as { ok?: boolean; diet_plan?: DietPlanRow; error?: string };
       if (!res.ok || !json.ok || !json.diet_plan) {
-        onFlash(json.error ?? 'Could not generate Indian diet plan.');
+        onFlash(json.error ?? 'Could not generate meal plan.');
         return;
       }
       setDietPlan(json.diet_plan);
       onFlash('Indian meal plan updated.');
     } catch {
-      onFlash('Could not generate Indian diet plan.');
+      onFlash('Could not generate meal plan.');
     } finally {
       setGeneratingDiet(false);
     }
@@ -511,10 +644,10 @@ export default function MemberProPanel({
 
   async function handleDeleteFood(id: string) {
     try {
-      const res = await fetch(`/api/member/pro/nutrition${scopeQuery ? `${scopeQuery}&id=${id}` : `?id=${id}`}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-      });
+      const res = await fetch(
+        `/api/member/pro/nutrition${scopeQuery ? `${scopeQuery}&id=${id}` : `?id=${id}`}`,
+        { method: 'DELETE', credentials: 'same-origin' }
+      );
       if (res.ok) await loadProData();
     } catch {
       // ignore
@@ -524,99 +657,69 @@ export default function MemberProPanel({
   if (loading) {
     return (
       <div className={`${CARD} p-6 text-center text-sm text-slate-500`}>
-        Loading {mode === 'workout' ? 'Workout AI' : 'Diet & Macros'}…
+        Loading {mode === 'workout' ? 'Workout' : 'Diet & Macros'}…
       </div>
     );
   }
 
-  // ---- Locked Preview State ------------------------------------------------
+  // ---- Clean, Matte Native Paywall Strip (Zero Blur / Zero Dark Slabs) ----
   if (!pro?.active) {
     return (
-      <div className="space-y-4">
-        <section className={`${CARD} relative overflow-hidden p-5`}>
-          <div className="pointer-events-none select-none opacity-45 blur-[1.5px] space-y-3">
-            {mode === 'workout' ? (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900">4-Day Push / Pull / Legs</span>
-                  <span className="text-xs text-slate-500">Rest Timer · 90s</span>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <p className="text-xs font-semibold">Barbell Bench Press · 4 × 8-12</p>
-                  <p className="text-[11px] text-slate-500">Last: 60 kg × 10 · Best: 65 kg</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 p-3">
-                  <p className="text-xs font-semibold">Incline Dumbbell Press · 3 × 10-12</p>
-                  <p className="text-[11px] text-slate-500">Last: 22.5 kg × 10</p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900">Daily Target: 2,200 kcal · 130g Protein</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-xl border border-slate-200 p-3 text-xs font-semibold">
-                    Paneer 100g · 18g Protein
-                  </div>
-                  <div className="rounded-xl border border-slate-200 p-3 text-xs font-semibold">
-                    Dahi 200g · 6.2g Protein
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-900 p-5 text-white">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
-              <Lock className="h-3.5 w-3.5" />
-              VYRONIQ PRO MEMBER
-            </div>
-            <h2 className="mt-1 text-lg font-bold tracking-tight">
-              Unlock Pro · ₹49/month
-            </h2>
-            <p className="mt-1 text-xs text-slate-300">
-              Everything you need to train smarter and hit daily protein targets.
+      <section className={`${CARD} p-5 space-y-4`}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+              Vyroniq Member Add-on
             </p>
-            <ul className="mt-3 space-y-1.5 text-xs text-slate-200">
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                Personalized AI Workout Plan (Bodybuilding, Powerlifting, Fat Loss)
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                Set / Rep / Weight Progress Tracker &amp; Built-in Rest Timer
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                Indian Veg / Eggetarian / Non-Veg Diet &amp; Daily Calorie Tracker
-              </li>
-            </ul>
-            <button
-              type="button"
-              disabled={checkoutBusy}
-              onClick={() => void handleCheckout()}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
-            >
-              {checkoutBusy ? 'Starting checkout…' : 'Unlock Pro · ₹49/month'}
-            </button>
-            {pro?.status === 'pending' && (
-              <p className="mt-2 text-center text-[11px] text-amber-300">
-                Payment pending confirmation. Tap refresh once paid.
-              </p>
-            )}
+            <h2 className="mt-0.5 text-lg font-bold tracking-tight text-slate-900">
+              Pro Plan · ₹49/mo
+            </h2>
           </div>
-        </section>
-      </div>
+          <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+            30 days
+          </span>
+        </div>
+
+        <ul className="space-y-2 border-t border-slate-100 pt-3 text-sm text-slate-700">
+          <li className="flex items-center gap-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Custom AI Workout Splits</span>
+          </li>
+          <li className="flex items-center gap-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Set-by-set Tracker &amp; Rest Timer</span>
+          </li>
+          <li className="flex items-center gap-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Indian Diet &amp; Macro Counter</span>
+          </li>
+        </ul>
+
+        <button
+          type="button"
+          disabled={checkoutBusy}
+          onClick={() => void handleCheckout()}
+          className="inline-flex w-full items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+        >
+          {checkoutBusy ? 'Starting checkout…' : 'Activate Pro · ₹49/mo'}
+        </button>
+
+        {pro?.status === 'pending' && (
+          <p className="text-center text-xs font-medium text-amber-700">
+            Payment pending confirmation. Tap refresh once paid.
+          </p>
+        )}
+      </section>
     );
   }
 
   const proExpiryLabel = pro.expires_at
-    ? new Date(pro.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    ? new Date(pro.expires_at).toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
     : 'Active';
-
-  const days = workoutPlan?.plan_json?.days ?? [];
-  const currentDay = days[activeDayIdx] ?? days[0] ?? null;
 
   const filteredCatalog = catalog.filter((item) => {
     if (dietType === 'veg') return item.category === 'veg';
@@ -624,11 +727,10 @@ export default function MemberProPanel({
     return true;
   });
 
-  // ---- Unlocked State ------------------------------------------------------
   return (
     <div className="space-y-4">
-      {/* Pro Status Banner */}
-      <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs">
+      {/* Pro Active Strip */}
+      <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs">
         <div className="flex items-center gap-2 font-semibold text-emerald-800">
           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
           <span>Pro active until {proExpiryLabel}</span>
@@ -637,7 +739,7 @@ export default function MemberProPanel({
           type="button"
           disabled={checkoutBusy}
           onClick={() => void handleCheckout()}
-          className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+          className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
         >
           Renew ₹49
         </button>
@@ -645,146 +747,132 @@ export default function MemberProPanel({
 
       {mode === 'workout' ? (
         <>
-          {/* Built-in Rest Timer */}
-          <section className={`${CARD} p-4`}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Timer className="h-4 w-4 text-teal-600" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  Rest Timer
-                </span>
+          {/* Live Session Summary Bar */}
+          <section className={`${CARD} px-4 py-3`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-4">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Volume
+                  </p>
+                  <p className="text-sm font-bold tabular-nums text-slate-900">
+                    {sessionStats.volumeKg.toLocaleString('en-IN')} kg
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Sets
+                  </p>
+                  <p className="text-sm font-bold tabular-nums text-slate-900">
+                    {sessionStats.completedSets}
+                  </p>
+                </div>
+                {sessionStats.prCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    <Award className="h-3 w-3" />
+                    {sessionStats.prCount} PR{sessionStats.prCount > 1 ? 's' : ''}
+                  </span>
+                )}
               </div>
-              <span className="font-mono text-2xl font-bold tabular-nums text-slate-900">
-                {Math.floor(timerSeconds / 60)}:{String(timerSeconds % 60).padStart(2, '0')}
-              </span>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  if (timerSeconds === 0) setTimerSeconds(timerBase);
-                  setTimerRunning((v) => !v);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
+                onClick={() => setShowProfileForm((v) => !v)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                {timerRunning ? 'Pause' : 'Start'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTimerSeconds((s) => Math.max(0, s - 15))}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-              >
-                -15s
-              </button>
-              <button
-                type="button"
-                onClick={() => setTimerSeconds((s) => s + 15)}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-              >
-                +15s
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTimerRunning(false);
-                  setTimerSeconds(timerBase);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reset
+                {showProfileForm ? 'Hide Split Setup' : workoutPlan ? 'Edit Split' : 'Setup Split'}
               </button>
             </div>
           </section>
 
-          {/* Generator Form */}
-          <section className={`${CARD} p-4`}>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-              <Dumbbell className="h-4 w-4 text-teal-600" />
-              Your Training Profile
-            </h3>
-            <form onSubmit={handleGenerateWorkout} className="mt-3 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
-                    Goal
-                  </label>
-                  <select value={goal} onChange={(e) => setGoal(e.target.value)} className={INPUT}>
-                    <option value="muscle_gain">Muscle Gain</option>
-                    <option value="bodybuilding">Bodybuilding</option>
-                    <option value="powerlifting">Powerlifting</option>
-                    <option value="strength">Strength</option>
-                    <option value="fat_loss">Fat Loss</option>
-                  </select>
+          {/* Collapsible Split Setup Form */}
+          {showProfileForm && (
+            <section className={`${CARD} p-4`}>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Dumbbell className="h-4 w-4 text-emerald-600" />
+                Routine Setup
+              </h3>
+              <form onSubmit={handleGenerateWorkout} className="mt-3 space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                      Goal
+                    </label>
+                    <select value={goal} onChange={(e) => setGoal(e.target.value)} className={INPUT}>
+                      <option value="muscle_gain">Muscle Gain</option>
+                      <option value="bodybuilding">Bodybuilding</option>
+                      <option value="powerlifting">Powerlifting</option>
+                      <option value="strength">Strength</option>
+                      <option value="fat_loss">Fat Loss</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                      Experience
+                    </label>
+                    <select value={experience} onChange={(e) => setExperience(e.target.value)} className={INPUT}>
+                      <option value="beginner">Beginner</option>
+                      <option value="intermediate">Intermediate</option>
+                      <option value="advanced">Advanced</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
-                    Experience
-                  </label>
-                  <select value={experience} onChange={(e) => setExperience(e.target.value)} className={INPUT}>
-                    <option value="beginner">Beginner</option>
-                    <option value="intermediate">Intermediate</option>
-                    <option value="advanced">Advanced</option>
-                  </select>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                      Weight (kg)
+                    </label>
+                    <input
+                      type="number"
+                      min="25"
+                      max="300"
+                      value={weightKg}
+                      onChange={(e) => setWeightKg(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                      Height (cm)
+                    </label>
+                    <input
+                      type="number"
+                      min="100"
+                      max="250"
+                      value={heightCm}
+                      onChange={(e) => setHeightCm(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
+                      Days/Wk
+                    </label>
+                    <select value={daysPerWeek} onChange={(e) => setDaysPerWeek(e.target.value)} className={INPUT}>
+                      <option value="3">3 days</option>
+                      <option value="4">4 days</option>
+                      <option value="5">5 days</option>
+                      <option value="6">6 days</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
-                    Weight (kg)
-                  </label>
-                  <input
-                    type="number"
-                    min="25"
-                    max="300"
-                    value={weightKg}
-                    onChange={(e) => setWeightKg(e.target.value)}
-                    className={INPUT}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
-                    Height (cm)
-                  </label>
-                  <input
-                    type="number"
-                    min="100"
-                    max="250"
-                    value={heightCm}
-                    onChange={(e) => setHeightCm(e.target.value)}
-                    className={INPUT}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[10px] font-semibold uppercase text-slate-500">
-                    Days/Wk
-                  </label>
-                  <select value={daysPerWeek} onChange={(e) => setDaysPerWeek(e.target.value)} className={INPUT}>
-                    <option value="3">3 days</option>
-                    <option value="4">4 days</option>
-                    <option value="5">5 days</option>
-                    <option value="6">6 days</option>
-                  </select>
-                </div>
-              </div>
-              <button
-                type="submit"
-                disabled={generatingWorkout}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
-              >
-                <RefreshCw className={`h-4 w-4 ${generatingWorkout ? 'animate-spin' : ''}`} />
-                {generatingWorkout ? 'Generating Plan…' : workoutPlan ? 'Regenerate Workout Plan' : 'Generate Workout Plan'}
-              </button>
-            </form>
-          </section>
+                <button
+                  type="submit"
+                  disabled={generatingWorkout}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-4 w-4 ${generatingWorkout ? 'animate-spin' : ''}`} />
+                  {generatingWorkout ? 'Generating Routine…' : workoutPlan ? 'Regenerate Routine' : 'Generate Routine'}
+                </button>
+              </form>
+            </section>
+          )}
 
-          {/* Active Workout Plan + Set Logger */}
+          {/* Day Selector & Hevy-style Set Table */}
           {workoutPlan && days.length > 0 && currentDay && (
             <section className={`${CARD} p-4 space-y-3`}>
               <div>
                 <p className="text-xs font-bold text-slate-900">{workoutPlan.plan_json.split_name}</p>
-                <p className="text-[11px] text-slate-500">{workoutPlan.plan_json.summary}</p>
+                <p className="text-[11px] text-slate-500">{currentDay.focus}</p>
               </div>
 
               <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -803,86 +891,169 @@ export default function MemberProPanel({
                   </button>
                 ))}
               </div>
+            </section>
+          )}
 
-              <p className="text-xs font-semibold text-teal-700">{currentDay.focus}</p>
+          {/* Interactive Exercise Set Tables */}
+          <div className="space-y-3">
+            {activeExercises.map((ex) => {
+              const prev = historyMap[ex.name];
+              const rows = setTables[ex.name] ?? [];
+              return (
+                <section key={ex.name} className={`${CARD} p-4 space-y-2.5`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">{ex.name}</h4>
+                      <p className="text-[11px] text-slate-500">
+                        Target {ex.sets} × {ex.reps} · Rest {ex.rest_seconds}s
+                        {prev ? ` · Best ${prev.best_weight_kg}kg` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => startRestTimer(ex.rest_seconds)}
+                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700"
+                    >
+                      Timer {ex.rest_seconds}s
+                    </button>
+                  </div>
 
-              <div className="space-y-2.5">
-                {currentDay.exercises.map((ex) => {
-                  const prev = historyMap[ex.name];
-                  const vals = setInputs[ex.name] ?? {
-                    set: '1',
-                    reps: '10',
-                    weight: String(prev?.last_weight_kg ?? 20),
-                  };
-                  return (
-                    <div key={ex.name} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">{ex.name}</p>
-                          <p className="text-[11px] text-slate-500">
-                            Target: {ex.sets} sets × {ex.reps} · {ex.suggested_load} · Rest {ex.rest_seconds}s
-                          </p>
-                          {prev && (
-                            <p className="text-[11px] font-medium text-teal-700">
-                              Last: {prev.last_weight_kg} kg × {prev.last_reps} · Best: {prev.best_weight_kg} kg
-                            </p>
+                  {/* Set Table Header */}
+                  <div className="grid grid-cols-12 gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    <span className="col-span-2 text-center">Set</span>
+                    <span className="col-span-3">Previous</span>
+                    <span className="col-span-3 text-center">kg</span>
+                    <span className="col-span-2 text-center">Reps</span>
+                    <span className="col-span-2 text-center">Done</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {rows.map((row, idx) => (
+                      <div
+                        key={row.setNumber}
+                        className={`grid grid-cols-12 items-center gap-1.5 rounded-xl px-1.5 py-1 transition ${
+                          row.completed ? 'bg-emerald-50/70' : 'bg-slate-50/60'
+                        }`}
+                      >
+                        <div className="col-span-2 flex items-center justify-center gap-1 text-xs font-bold text-slate-700">
+                          <span>{row.setNumber}</span>
+                          {row.isPr && (
+                            <span className="rounded bg-amber-100 px-1 text-[9px] font-bold text-amber-800">
+                              PR
+                            </span>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => startRestTimer(ex.rest_seconds)}
-                          className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700"
-                        >
-                          Timer {ex.rest_seconds}s
-                        </button>
+                        <div className="col-span-3 truncate text-[11px] text-slate-500">
+                          {prev ? `${prev.last_weight_kg}kg × ${prev.last_reps}` : '—'}
+                        </div>
+                        <div className="col-span-3">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            value={row.kg}
+                            onChange={(e) => updateSetField(ex.name, idx, 'kg', e.target.value)}
+                            placeholder={prev ? String(prev.last_weight_kg) : '0'}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <input
+                            type="number"
+                            min="1"
+                            value={row.reps}
+                            onChange={(e) => updateSetField(ex.name, idx, 'reps', e.target.value)}
+                            placeholder={prev ? String(prev.last_reps) : '10'}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-center text-xs font-semibold tabular-nums text-slate-900 outline-none focus:border-emerald-600"
+                          />
+                        </div>
+                        <div className="col-span-2 flex justify-center">
+                          <button
+                            type="button"
+                            disabled={row.saving}
+                            onClick={() => void completeSetRow(ex, idx)}
+                            aria-label={`Complete set ${row.setNumber}`}
+                            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                              row.completed
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-white text-slate-500 hover:border-emerald-500 hover:text-emerald-600'
+                            }`}
+                          >
+                            <Check className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
+                    ))}
+                  </div>
 
-                      <div className="grid grid-cols-4 gap-1.5 items-center">
-                        <input
-                          type="number"
-                          min="1"
-                          value={vals.set}
-                          onChange={(e) =>
-                            setSetInputs((p) => ({ ...p, [ex.name]: { ...vals, set: e.target.value } }))
-                          }
-                          placeholder="Set"
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center"
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={vals.weight}
-                          onChange={(e) =>
-                            setSetInputs((p) => ({ ...p, [ex.name]: { ...vals, weight: e.target.value } }))
-                          }
-                          placeholder="kg"
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center"
-                        />
-                        <input
-                          type="number"
-                          min="1"
-                          value={vals.reps}
-                          onChange={(e) =>
-                            setSetInputs((p) => ({ ...p, [ex.name]: { ...vals, reps: e.target.value } }))
-                          }
-                          placeholder="Reps"
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center"
-                        />
-                        <button
-                          type="button"
-                          disabled={loggingExercise === ex.name}
-                          onClick={() => void handleLogSet(ex)}
-                          className="rounded-lg bg-teal-600 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-                        >
-                          {loggingExercise === ex.name ? '…' : 'Log Set'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                  <button
+                    type="button"
+                    onClick={() => addSetRow(ex)}
+                    className="inline-flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-slate-200 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Set
+                  </button>
+                </section>
+              );
+            })}
+          </div>
+
+          {/* Add Custom Exercise */}
+          <form onSubmit={handleAddCustomExercise} className={`${CARD} flex gap-2 p-3`}>
+            <input
+              value={newExerciseName}
+              onChange={(e) => setNewExerciseName(e.target.value)}
+              placeholder="Add exercise (e.g. Cable Flyes)"
+              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 outline-none focus:border-emerald-600 focus:bg-white"
+            />
+            <button
+              type="submit"
+              className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white"
+            >
+              Add
+            </button>
+          </form>
+
+          {/* Sticky Bottom Rest Timer Strip */}
+          {(timerSeconds > 0 || timerRunning) && (
+            <div className="fixed inset-x-0 bottom-[68px] z-30 mx-auto max-w-md px-4">
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-900 px-4 py-2.5 text-white shadow-lg">
+                <div className="flex items-center gap-2">
+                  <Timer className="h-4 w-4 text-emerald-400" />
+                  <span className="text-xs font-medium text-slate-300">Rest</span>
+                  <span className="font-mono text-base font-bold tabular-nums">
+                    {Math.floor(timerSeconds / 60)}:{String(timerSeconds % 60).padStart(2, '0')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTimerSeconds((s) => Math.max(0, s - 15))}
+                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200"
+                  >
+                    -15s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTimerSeconds((s) => s + 15)}
+                    className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200"
+                  >
+                    +15s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTimerRunning(false);
+                      setTimerSeconds(0);
+                    }}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white"
+                  >
+                    Skip
+                  </button>
+                </div>
               </div>
-            </section>
+            </div>
           )}
         </>
       ) : (
@@ -891,7 +1062,7 @@ export default function MemberProPanel({
           <section className={`${CARD} p-4 space-y-3`}>
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Flame className="h-4 w-4 text-teal-600" />
+                <Flame className="h-4 w-4 text-emerald-600" />
                 Today&apos;s Nutrition
               </h3>
               <span className="text-xs font-semibold text-slate-600">
@@ -900,8 +1071,8 @@ export default function MemberProPanel({
             </div>
 
             {[
-              { label: 'Calories', val: totals.calories, target: dietPlan?.target_calories ?? 2200, unit: 'kcal', color: 'bg-teal-600' },
-              { label: 'Protein', val: totals.protein_g, target: dietPlan?.target_protein_g ?? 130, unit: 'g', color: 'bg-emerald-600' },
+              { label: 'Calories', val: totals.calories, target: dietPlan?.target_calories ?? 2200, unit: 'kcal', color: 'bg-emerald-600' },
+              { label: 'Protein', val: totals.protein_g, target: dietPlan?.target_protein_g ?? 130, unit: 'g', color: 'bg-teal-600' },
               { label: 'Carbs', val: totals.carbs_g, target: dietPlan?.target_carbs_g ?? 240, unit: 'g', color: 'bg-sky-600' },
               { label: 'Fats', val: totals.fats_g, target: dietPlan?.target_fats_g ?? 60, unit: 'g', color: 'bg-amber-500' },
             ].map((bar) => {
@@ -924,12 +1095,10 @@ export default function MemberProPanel({
 
           {/* Indian Diet Preset & Meal Plan */}
           <section className={`${CARD} p-4 space-y-3`}>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Utensils className="h-4 w-4 text-teal-600" />
-                Indian Meal Plan
-              </h3>
-            </div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Utensils className="h-4 w-4 text-emerald-600" />
+              Indian Meal Plan
+            </h3>
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { id: 'veg', label: 'Pure Veg' },
@@ -954,7 +1123,7 @@ export default function MemberProPanel({
               type="button"
               disabled={generatingDiet}
               onClick={() => void handleGenerateDiet()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${generatingDiet ? 'animate-spin' : ''}`} />
               {generatingDiet ? 'Building Meal Plan…' : 'Generate Indian Diet Plan'}
@@ -966,7 +1135,7 @@ export default function MemberProPanel({
                   <div key={meal.slot} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-900">
                       <span>{meal.title}</span>
-                      <span className="text-teal-700">
+                      <span className="text-emerald-700">
                         {meal.calories} kcal · {meal.protein_g}g P
                       </span>
                     </div>
@@ -981,7 +1150,7 @@ export default function MemberProPanel({
             )}
           </section>
 
-          {/* 2-Second Quick-Add Indian Foods */}
+          {/* Quick-Add Indian Foods */}
           <section className={`${CARD} p-4 space-y-3`}>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">Quick-Add Indian Foods</h3>
@@ -1012,12 +1181,12 @@ export default function MemberProPanel({
                       {item.quantity_label} · {item.calories} kcal · {item.protein_g}g P
                     </p>
                   </div>
-                  <Plus className="h-3.5 w-3.5 shrink-0 text-teal-600" />
+                  <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                 </button>
               ))}
             </div>
 
-            <form onSubmit={handleCustomFoodSubmit} className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100">
+            <form onSubmit={handleCustomFoodSubmit} className="grid grid-cols-4 gap-1.5 border-t border-slate-100 pt-2">
               <input
                 value={customFoodName}
                 onChange={(e) => setCustomFoodName(e.target.value)}
@@ -1052,7 +1221,7 @@ export default function MemberProPanel({
             </form>
 
             {nutritionLogs.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+              <div className="space-y-1.5 border-t border-slate-100 pt-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   Logged Today
                 </p>
