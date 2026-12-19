@@ -42,6 +42,7 @@ import AvatarUploader from '@/components/avatar-uploader';
 import AccountSettings from '@/components/account-settings';
 import BadgeShowcase from '@/components/badge-showcase';
 import HardwareIdentityCard from '@/components/hardware-identity-card';
+import MemberProPanel from '@/components/member-pro-tabs';
 import PasswordGate from '@/components/password-gate';
 import ActiveSessionModal from '@/components/active-session-modal';
 import { loadHardwareIdentity, rfidDisplay, slotDisplay, HARDWARE_IDENTITY_HINT, type HardwareIdentity } from '@/lib/identity';
@@ -72,12 +73,14 @@ import {
 // =============================================================================
 // Shell constants — the whole member app is one light surface
 // =============================================================================
-type TabId = 'home' | 'health' | 'training' | 'store';
+type TabId = 'home' | 'health' | 'workout_ai' | 'diet_macros' | 'training' | 'store';
 
 const TABS: { id: TabId; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'health', label: 'Health', icon: User },
-  { id: 'training', label: 'Training', icon: Dumbbell },
+  { id: 'workout_ai', label: 'Workout AI', icon: Dumbbell },
+  { id: 'diet_macros', label: 'Diet', icon: Utensils },
+  { id: 'training', label: 'Log', icon: Timer },
   { id: 'store', label: 'Store', icon: Store },
 ];
 
@@ -751,6 +754,22 @@ export default function MemberDashboard() {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
+        {tab === 'workout_ai' && (
+          <MemberProPanel
+            mode="workout"
+            tenantId={data?.tenant_id || pass?.tenant_id || session?.tenantId || null}
+            memberId={memberId || null}
+            onFlash={flash}
+          />
+        )}
+        {tab === 'diet_macros' && (
+          <MemberProPanel
+            mode="diet"
+            tenantId={data?.tenant_id || pass?.tenant_id || session?.tenantId || null}
+            memberId={memberId || null}
+            onFlash={flash}
+          />
+        )}
         {tab === 'training' && data && (
           <TrainingTab data={data} onFlash={flash} onSaved={refresh} />
         )}
@@ -866,7 +885,7 @@ export default function MemberDashboard() {
       )}
 
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white">
-        <div className="mx-auto grid max-w-md grid-cols-4">
+        <div className="mx-auto grid max-w-md grid-cols-6">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
