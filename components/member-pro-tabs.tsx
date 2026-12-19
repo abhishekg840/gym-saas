@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Award,
   Check,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Timer,
   Trash2,
   Utensils,
+  X,
 } from 'lucide-react';
 import { openCashfreeCheckout, type CashfreeMode } from '@/lib/cashfree';
 
@@ -24,12 +26,30 @@ interface ProStatus {
   price_inr: number;
 }
 
-interface GeneratedExercise {
+interface PlanExerciseAlternative {
+  slug: string;
   name: string;
+  default_increment_kg: number;
+}
+
+interface GeneratedExercise {
+  slug?: string;
+  name: string;
+  primary_muscle?: string;
   sets: number;
+  rep_min?: number;
+  rep_max?: number;
   reps: string;
+  target_rir?: number;
   suggested_load: string;
   rest_seconds: number;
+  alternatives?: PlanExerciseAlternative[];
+}
+
+interface CatalogExerciseOption {
+  slug: string;
+  name: string;
+  primary_muscle: string;
 }
 
 interface GeneratedDay {
@@ -53,13 +73,22 @@ interface ExerciseHistoryEntry {
   last_weight_kg: number;
   last_reps: number;
   best_weight_kg: number;
+  best_e1rm?: number;
   last_logged_at: string;
+  recommendation?: {
+    action: 'increase_weight' | 'add_reps' | 'hold' | 'deload';
+    next_weight_kg: number;
+    target_reps: number;
+    reason: string;
+  };
 }
 
 interface SetRowState {
   setNumber: number;
   kg: string;
   reps: string;
+  isWarmup?: boolean;
+  rir?: string;
   completed: boolean;
   saving?: boolean;
   isPr?: boolean;
@@ -164,6 +193,11 @@ export default function MemberProPanel({
   const [generatingWorkout, setGeneratingWorkout] = useState(false);
   const [historyMap, setHistoryMap] = useState<Record<string, ExerciseHistoryEntry>>({});
   const [setTables, setSetTables] = useState<Record<string, SetRowState[]>>({});
+  const [exerciseCatalog, setExerciseCatalog] = useState<CatalogExerciseOption[]>([]);
+  const [swapOpenFor, setSwapOpenFor] = useState<number | null>(null);
+  const [addCatalogSlug, setAddCatalogSlug] = useState('');
+  const [planBusy, setPlanBusy] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [customExercises, setCustomExercises] = useState<GeneratedExercise[]>([]);
   const [newExerciseName, setNewExerciseName] = useState('');
 
@@ -230,6 +264,7 @@ export default function MemberProPanel({
           const planJson = (await planRes.json().catch(() => null)) as {
             ok?: boolean;
             plan?: WorkoutPlanRow | null;
+            catalog?: CatalogExerciseOption[];
             profile?: {
               weight_kg?: number | null;
               height_cm?: number | null;
@@ -244,6 +279,7 @@ export default function MemberProPanel({
             return;
           }
           setWorkoutPlan(planJson.plan ?? null);
+          if (Array.isArray(planJson.catalog)) setExerciseCatalog(planJson.catalog);
           if (!planJson.plan) setShowProfileForm(true);
           if (planJson.profile) {
             if (planJson.profile.weight_kg) setWeightKg(String(planJson.profile.weight_kg));
@@ -357,21 +393,32 @@ export default function MemberProPanel({
   }, [activeExercises, historyMap]);
 
   const sessionStats = useMemo(() => {
-    let volumeKg = 0;
+    let completedVolumeKg = 0;
+    let plannedVolumeKg = 0;
     let completedSets = 0;
+    let totalReps = 0;
     let prCount = 0;
     for (const rows of Object.values(setTables)) {
       for (const r of rows) {
+        if (r.isWarmup) continue;
+        const w = Number(r.kg) || 0;
+        const reps = Number(r.reps) || 0;
+        plannedVolumeKg += w * reps;
         if (r.completed) {
           completedSets += 1;
-          const w = Number(r.kg) || 0;
-          const reps = Number(r.reps) || 0;
-          volumeKg += w * reps;
+          totalReps += reps;
+          completedVolumeKg += w * reps;
           if (r.isPr) prCount += 1;
         }
       }
     }
-    return { volumeKg: Math.round(volumeKg), completedSets, prCount };
+    return {
+      volumeKg: Math.round(completedVolumeKg),
+      plannedVolumeKg: Math.round(plannedVolumeKg),
+      completedSets,
+      totalReps,
+      prCount,
+    };
   }, [setTables]);
 
   function startRestTimer(seconds: number) {
@@ -450,13 +497,60 @@ export default function MemberProPanel({
     }
   }
 
-  function updateSetField(exName: string, idx: number, field: 'kg' | 'reps', value: string) {
+  function updateSetField(
+    exName: string,
+    idx: number,
+    field: 'kg' | 'reps' | 'rir',
+    value: string
+  ) {
     setSetTables((prev) => {
       const rows = [...(prev[exName] ?? [])];
       if (!rows[idx]) return prev;
       rows[idx] = { ...rows[idx], [field]: value };
       return { ...prev, [exName]: rows };
     });
+  }
+
+  function toggleSetWarmup(exName: string, idx: number) {
+    setSetTables((prev) => {
+      const rows = [...(prev[exName] ?? [])];
+      if (!rows[idx]) return prev;
+      rows[idx] = { ...rows[idx], isWarmup: !rows[idx].isWarmup };
+      return { ...prev, [exName]: rows };
+    });
+  }
+
+  async function mutatePlanExercise(payload: Record<string, unknown>) {
+    setPlanBusy(true);
+    try {
+      const res = await fetch('/api/member/pro/workout/plan', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          member_id: memberId,
+          plan_id: workoutPlan?.id,
+          day_index: activeDayIdx,
+          ...payload,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        plan?: WorkoutPlanRow;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.plan) {
+        onFlash(json?.error ?? 'Could not update routine.');
+        return;
+      }
+      setWorkoutPlan(json.plan);
+      setSwapOpenFor(null);
+    } catch {
+      onFlash('Could not update routine.');
+    } finally {
+      setPlanBusy(false);
+    }
   }
 
   function addSetRow(ex: GeneratedExercise) {
@@ -506,10 +600,16 @@ export default function MemberProPanel({
           set_number: target.setNumber,
           reps: repsVal,
           weight_kg: weightVal,
+          is_warmup: Boolean(target.isWarmup),
+          rir: target.rir ? Number(target.rir) : undefined,
           rest_seconds: ex.rest_seconds,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        prs?: { weight_pr?: boolean; e1rm_pr?: boolean; volume_pr?: boolean };
+      };
       if (!res.ok || !json.ok) {
         onFlash(json.error ?? 'Could not save set.');
         setSetTables((prev) => {
@@ -521,7 +621,14 @@ export default function MemberProPanel({
       }
 
       const prevBest = prevHist?.best_weight_kg ?? 0;
-      const isPr = weightVal > 0 && weightVal > prevBest;
+      const isPr =
+        !target.isWarmup &&
+        Boolean(
+          json.prs?.weight_pr ||
+            json.prs?.e1rm_pr ||
+            json.prs?.volume_pr ||
+            (weightVal > 0 && weightVal > prevBest)
+        );
 
       setSetTables((prev) => {
         const nextRows = [...(prev[ex.name] ?? [])];
@@ -792,13 +899,18 @@ export default function MemberProPanel({
           {/* Live Session Summary Bar */}
           <section className={`${CARD} px-4 py-3`}>
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-5">
+              <div className="flex items-center gap-4">
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
                     Volume
                   </p>
                   <p className="text-sm font-bold tabular-nums text-[#F5F7FA]">
                     {sessionStats.volumeKg.toLocaleString('en-IN')} kg
+                    {sessionStats.plannedVolumeKg > sessionStats.volumeKg && (
+                      <span className="ml-1 text-[11px] font-normal text-[#8A94A6]">
+                        / {sessionStats.plannedVolumeKg.toLocaleString('en-IN')}
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div>
@@ -816,13 +928,24 @@ export default function MemberProPanel({
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setShowProfileForm((v) => !v)}
-                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1.5 text-xs font-semibold text-[#F5F7FA] hover:bg-white/[0.08]"
-              >
-                {showProfileForm ? 'Hide Split' : workoutPlan ? 'Edit Split' : 'Setup Split'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                {sessionStats.completedSets > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryOpen(true)}
+                    className="rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-semibold text-[#0A0B0D]"
+                  >
+                    Finish
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowProfileForm((v) => !v)}
+                  className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1.5 text-xs font-semibold text-[#F5F7FA] hover:bg-white/[0.08]"
+                >
+                  {showProfileForm ? 'Hide Split' : workoutPlan ? 'Edit Split' : 'Setup Split'}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -938,27 +1061,94 @@ export default function MemberProPanel({
 
           {/* Hevy-style Set Tables */}
           <div className="space-y-3">
-            {activeExercises.map((ex) => {
+            {activeExercises.map((ex, exIdx) => {
               const prev = historyMap[ex.name];
               const rows = setTables[ex.name] ?? [];
+              const isDayExercise = exIdx < (currentDay?.exercises.length ?? 0);
+              const alts = ex.alternatives ?? [];
               return (
-                <section key={ex.name} className={`${CARD} p-4 space-y-2.5`}>
+                <section key={`${ex.name}-${exIdx}`} className={`${CARD} p-4 space-y-2.5`}>
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-sm font-bold text-[#F5F7FA]">{ex.name}</h4>
                       <p className="text-[11px] tabular-nums text-[#8A94A6]">
                         Target {ex.sets} × {ex.reps} · Rest {ex.rest_seconds}s
                         {prev ? ` · Best ${prev.best_weight_kg}kg` : ''}
                       </p>
+                      {prev?.recommendation && (
+                        <p className="mt-1 text-[11px] font-medium text-[#10B981]">
+                          {prev.recommendation.reason}
+                        </p>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => startRestTimer(ex.rest_seconds)}
-                      className="shrink-0 rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium tabular-nums text-[#8A94A6] hover:text-[#F5F7FA]"
-                    >
-                      Timer {ex.rest_seconds}s
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isDayExercise && (
+                        <button
+                          type="button"
+                          onClick={() => setSwapOpenFor(swapOpenFor === exIdx ? null : exIdx)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium text-[#8A94A6] hover:text-[#F5F7FA]"
+                          title="Swap exercise"
+                        >
+                          <ArrowLeftRight className="h-3 w-3" />
+                          Swap
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startRestTimer(ex.rest_seconds)}
+                        className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium tabular-nums text-[#8A94A6] hover:text-[#F5F7FA]"
+                      >
+                        {ex.rest_seconds}s
+                      </button>
+                    </div>
                   </div>
+
+                  {swapOpenFor === exIdx && (
+                    <div className="rounded-xl border border-white/[0.08] bg-[#181B1F] p-2.5 space-y-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+                        Swap with alternative
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {alts.map((alt) => (
+                          <button
+                            key={alt.slug}
+                            type="button"
+                            disabled={planBusy}
+                            onClick={() =>
+                              void mutatePlanExercise({
+                                action: 'replace',
+                                replace_index: exIdx,
+                                exercise_slug: alt.slug,
+                              })
+                            }
+                            className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-[11px] font-semibold text-[#F5F7FA] hover:border-[#10B981]"
+                          >
+                            {alt.name}
+                          </button>
+                        ))}
+                        {exerciseCatalog
+                          .filter((c) => c.name !== ex.name && !alts.some((a) => a.slug === c.slug))
+                          .slice(0, 4)
+                          .map((c) => (
+                            <button
+                              key={c.slug}
+                              type="button"
+                              disabled={planBusy}
+                              onClick={() =>
+                                void mutatePlanExercise({
+                                  action: 'replace',
+                                  replace_index: exIdx,
+                                  exercise_slug: c.slug,
+                                })
+                              }
+                              className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-[11px] text-[#8A94A6] hover:text-[#F5F7FA]"
+                            >
+                              {c.name}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-12 gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
                     <span className="col-span-2 text-center">Set</span>
@@ -973,11 +1163,26 @@ export default function MemberProPanel({
                       <div
                         key={row.setNumber}
                         className={`grid grid-cols-12 items-center gap-1.5 rounded-xl px-1.5 py-1 transition ${
-                          row.completed ? 'bg-[#10B981]/10' : 'bg-[#181B1F]/70'
+                          row.completed
+                            ? 'bg-[#10B981]/10'
+                            : row.isWarmup
+                              ? 'bg-amber-500/5'
+                              : 'bg-[#181B1F]/70'
                         }`}
                       >
                         <div className="col-span-2 flex items-center justify-center gap-1 text-xs font-bold tabular-nums text-[#F5F7FA]">
-                          <span>{row.setNumber}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleSetWarmup(ex.name, idx)}
+                            title="Toggle Warm-up / Working set"
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                              row.isWarmup
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'text-[#F5F7FA]'
+                            }`}
+                          >
+                            {row.isWarmup ? 'W' : row.setNumber}
+                          </button>
                           {row.isPr && (
                             <span className="rounded bg-[#10B981]/20 px-1 text-[9px] font-bold text-[#10B981]">
                               PR
@@ -1040,21 +1245,115 @@ export default function MemberProPanel({
             })}
           </div>
 
-          {/* Add Custom Exercise */}
-          <form onSubmit={handleAddCustomExercise} className={`${CARD} flex gap-2 p-3`}>
-            <input
-              value={newExerciseName}
-              onChange={(e) => setNewExerciseName(e.target.value)}
-              placeholder="Add exercise (e.g. Cable Flyes)"
-              className="flex-1 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-xs text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981]"
-            />
-            <button
-              type="submit"
-              className="rounded-xl bg-[#F5F7FA] px-3.5 py-2 text-xs font-semibold text-[#0A0B0D]"
+          {/* Add Catalog or Custom Exercise */}
+          <div className={`${CARD} space-y-2 p-3`}>
+            {workoutPlan && exerciseCatalog.length > 0 && (
+              <div className="flex gap-2">
+                <select
+                  value={addCatalogSlug}
+                  onChange={(e) => setAddCatalogSlug(e.target.value)}
+                  className="flex-1 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-xs text-[#F5F7FA] outline-none focus:border-[#10B981]"
+                >
+                  <option value="">Pick exercise from catalog…</option>
+                  {exerciseCatalog.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.name} ({c.primary_muscle.replace('_', ' ')})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!addCatalogSlug || planBusy}
+                  onClick={() => {
+                    if (!addCatalogSlug) return;
+                    void mutatePlanExercise({ action: 'add', exercise_slug: addCatalogSlug });
+                    setAddCatalogSlug('');
+                  }}
+                  className="rounded-xl bg-[#10B981] px-3.5 py-2 text-xs font-semibold text-[#0A0B0D] disabled:opacity-50"
+                >
+                  Add
+                </button>
+              </div>
+            )}
+            <form onSubmit={handleAddCustomExercise} className="flex gap-2">
+              <input
+                value={newExerciseName}
+                onChange={(e) => setNewExerciseName(e.target.value)}
+                placeholder="Or type custom exercise…"
+                className="flex-1 rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-xs text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981]"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#F5F7FA] px-3.5 py-2 text-xs font-semibold text-[#0A0B0D]"
+              >
+                Add
+              </button>
+            </form>
+          </div>
+
+          {/* Session Complete Summary Modal */}
+          {summaryOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+              onClick={() => setSummaryOpen(false)}
             >
-              Add
-            </button>
-          </form>
+              <div
+                className="w-full max-w-sm rounded-2xl border border-white/[0.1] bg-[#121417] p-5 text-[#F5F7FA] space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-[#10B981]">
+                      Session Complete
+                    </p>
+                    <h3 className="mt-0.5 text-lg font-bold">Workout Summary</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSummaryOpen(false)}
+                    className="rounded-lg p-1 text-[#8A94A6] hover:text-[#F5F7FA]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-white/[0.07] bg-[#181B1F] p-3">
+                    <p className="text-[10px] uppercase tracking-wider text-[#8A94A6]">Total Volume</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">
+                      {sessionStats.volumeKg.toLocaleString('en-IN')} kg
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.07] bg-[#181B1F] p-3">
+                    <p className="text-[10px] uppercase tracking-wider text-[#8A94A6]">Working Sets</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">
+                      {sessionStats.completedSets}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.07] bg-[#181B1F] p-3">
+                    <p className="text-[10px] uppercase tracking-wider text-[#8A94A6]">Reps Done</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums">
+                      {sessionStats.totalReps}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.07] bg-[#181B1F] p-3">
+                    <p className="text-[10px] uppercase tracking-wider text-[#8A94A6]">PRs Hit</p>
+                    <p className="mt-0.5 text-lg font-bold tabular-nums text-[#10B981]">
+                      {sessionStats.prCount}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSummaryOpen(false)}
+                  className="w-full rounded-xl bg-[#F5F7FA] py-2.5 text-sm font-semibold text-[#0A0B0D]"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Sticky Bottom Rest Timer Strip */}
           {(timerSeconds > 0 || timerRunning) && (
