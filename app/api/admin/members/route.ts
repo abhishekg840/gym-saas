@@ -598,6 +598,118 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: true, member: updated });
   }
 
+  // ---- Action: update_profile ----------------------------------------------
+  if (action === 'update_profile') {
+    const patch: Record<string, unknown> = {};
+
+    if (body.full_name !== undefined) {
+      const fullName = String(body.full_name ?? '').trim();
+      if (!fullName) return badRequest('full_name cannot be empty.');
+      patch.full_name = fullName;
+    }
+
+    if (body.email !== undefined) {
+      const email = body.email ? String(body.email).trim().toLowerCase() : null;
+      if (email) {
+        const { data: dupEmail } = await supabaseAdmin
+          .from('members')
+          .select('id')
+          .eq('tenant_id', tenantId)
+          .ilike('email', email)
+          .neq('id', memberId)
+          .maybeSingle();
+        if (dupEmail) {
+          return NextResponse.json(
+            { ok: false, error: 'Another member in this gym already uses that email.' },
+            { status: 409 }
+          );
+        }
+      }
+      patch.email = email;
+    }
+
+    if (body.emergency_phone !== undefined || body.emergency_contact !== undefined) {
+      const rawEmg = body.emergency_phone !== undefined ? body.emergency_phone : body.emergency_contact;
+      patch.emergency_contact = rawEmg ? String(rawEmg).trim() : null;
+    }
+
+    let nextDob: string | null | undefined = undefined;
+    if (body.date_of_birth !== undefined) {
+      const dobRaw = body.date_of_birth ? String(body.date_of_birth).trim() : '';
+      if (dobRaw && !/^\d{4}-\d{2}-\d{2}$/.test(dobRaw)) {
+        return badRequest('date_of_birth must be in YYYY-MM-DD format.');
+      }
+      nextDob = dobRaw || null;
+      patch.date_of_birth = nextDob;
+    }
+
+    if (body.age !== undefined || nextDob !== undefined) {
+      const manualAgeRaw =
+        body.age !== null && body.age !== undefined && String(body.age).trim() !== ''
+          ? Number.parseInt(String(body.age), 10)
+          : null;
+      if (manualAgeRaw !== null && (!Number.isInteger(manualAgeRaw) || manualAgeRaw < 5 || manualAgeRaw > 120)) {
+        return badRequest('age must be between 5 and 120.');
+      }
+      if (manualAgeRaw !== null) {
+        patch.age = manualAgeRaw;
+      } else if (nextDob) {
+        const computed = computeAgeFromDob(nextDob);
+        if (computed !== null) patch.age = computed;
+      } else if (body.age !== undefined) {
+        patch.age = null;
+      }
+    }
+
+    if (body.gender !== undefined) {
+      const gRaw = body.gender ? String(body.gender).trim().toLowerCase() : '';
+      patch.gender = gRaw === 'male' || gRaw === 'female' || gRaw === 'other' ? gRaw : null;
+    }
+
+    if (body.profession !== undefined) {
+      patch.profession = body.profession ? String(body.profession).trim().slice(0, 80) : null;
+    }
+
+    if (body.photo_url !== undefined) {
+      const photoRaw = body.photo_url ? String(body.photo_url).trim() : '';
+      if (photoRaw) {
+        if (!/^https:\/\/\S+$/i.test(photoRaw) || !photoRaw.includes(`tenant_${tenantId}/members/`)) {
+          return badRequest('photo_url must be a valid member photo in this gym.');
+        }
+        patch.photo_url = photoRaw;
+      } else {
+        patch.photo_url = null;
+      }
+    }
+
+    if (body.aadhaar_photo_url !== undefined) {
+      const aadhaarRaw = body.aadhaar_photo_url ? String(body.aadhaar_photo_url).trim() : '';
+      if (aadhaarRaw) {
+        if (!aadhaarRaw.startsWith(`tenant_${tenantId}/kyc/`)) {
+          return badRequest('aadhaar_photo_url must belong to this gym KYC prefix.');
+        }
+        patch.aadhaar_photo_url = aadhaarRaw;
+      } else {
+        patch.aadhaar_photo_url = null;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return badRequest('No profile fields provided to update.');
+    }
+
+    const { data: updated, error: updErr } = await supabaseAdmin
+      .from('members')
+      .update(patch)
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .select('*, plans(name)')
+      .single();
+
+    if (updErr) return databaseError(updErr, 'Could not update member profile.');
+    return NextResponse.json({ ok: true, member: updated });
+  }
+
   // ---- Action: renew (default) ---------------------------------------------
   const currentEnd = existing.membership_end ? new Date(existing.membership_end) : new Date();
   const today = new Date();

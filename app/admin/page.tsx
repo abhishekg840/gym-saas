@@ -362,6 +362,7 @@ export default function GymDashboard() {
   const [aadhaarUploading, setAadhaarUploading] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraTarget, setCameraTarget] = useState<'enroll_photo' | 'edit_photo' | 'edit_aadhaar'>('enroll_photo');
   const [birthdays, setBirthdays] = useState<{ today: BirthdayEntry[]; upcoming: BirthdayEntry[] }>({
     today: [],
     upcoming: [],
@@ -401,6 +402,20 @@ export default function GymDashboard() {
   const [feeEditCustomDays, setFeeEditCustomDays] = useState('');
   const [feeEditExpiresAt, setFeeEditExpiresAt] = useState('');
   const [feeEditBusy, setFeeEditBusy] = useState(false);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [profileEditName, setProfileEditName] = useState('');
+  const [profileEditEmail, setProfileEditEmail] = useState('');
+  const [profileEditEmg, setProfileEditEmg] = useState('');
+  const [profileEditDob, setProfileEditDob] = useState('');
+  const [profileEditAge, setProfileEditAge] = useState('');
+  const [profileEditGender, setProfileEditGender] = useState('');
+  const [profileEditProfession, setProfileEditProfession] = useState('');
+  const [profileEditPhotoUrl, setProfileEditPhotoUrl] = useState<string | null>(null);
+  const [profileEditAadhaarPath, setProfileEditAadhaarPath] = useState<string | null>(null);
+  const [profileEditPhotoUploading, setProfileEditPhotoUploading] = useState(false);
+  const [profileEditAadhaarUploading, setProfileEditAadhaarUploading] = useState(false);
+  const [profileEditBusy, setProfileEditBusy] = useState(false);
+  const [profileEditError, setProfileEditError] = useState<string | null>(null);
   const [resetPassBusy, setResetPassBusy] = useState(false);
   const [resetPassResult, setResetPassResult] = useState<string | null>(null);
   const [copiedResetPass, setCopiedResetPass] = useState(false);
@@ -687,36 +702,56 @@ export default function GymDashboard() {
     return raw;
   }
 
-  function handleDobChange(value: string) {
-    setDob(value);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      const [y, m, d] = value.split('-').map(Number);
-      const now = new Date();
-      let calc = now.getFullYear() - y;
-      const monthDiff = now.getMonth() + 1 - m;
-      if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d)) {
-        calc -= 1;
-      }
-      if (calc >= 5 && calc <= 120) {
-        setAge(String(calc));
-      }
+  function computeAgeString(value: string): string | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+    const [y, m, d] = value.split('-').map(Number);
+    const now = new Date();
+    let calc = now.getFullYear() - y;
+    const monthDiff = now.getMonth() + 1 - m;
+    if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d)) {
+      calc -= 1;
     }
+    return calc >= 5 && calc <= 120 ? String(calc) : null;
   }
 
-  async function uploadMemberAsset(file: File, kind: 'photo' | 'aadhaar') {
+  function handleDobChange(value: string) {
+    setDob(value);
+    const calc = computeAgeString(value);
+    if (calc !== null) setAge(calc);
+  }
+
+  function handleProfileEditDobChange(value: string) {
+    setProfileEditDob(value);
+    const calc = computeAgeString(value);
+    if (calc !== null) setProfileEditAge(calc);
+  }
+
+  async function uploadMemberAsset(
+    file: File,
+    kind: 'photo' | 'aadhaar',
+    mode: 'enroll' | 'edit' = 'enroll'
+  ) {
     if (!session?.tenantId) {
-      setEnrollError('No gym linked to this session.');
+      if (mode === 'edit') setProfileEditError('No gym linked to this session.');
+      else setEnrollError('No gym linked to this session.');
       return;
     }
-    if (kind === 'photo') setPhotoUploading(true);
-    else setAadhaarUploading(true);
-    setEnrollError(null);
+    if (mode === 'edit') {
+      if (kind === 'photo') setProfileEditPhotoUploading(true);
+      else setProfileEditAadhaarUploading(true);
+      setProfileEditError(null);
+    } else {
+      if (kind === 'photo') setPhotoUploading(true);
+      else setAadhaarUploading(true);
+      setEnrollError(null);
+    }
 
     try {
       const fd = new FormData();
       fd.append('file', file);
       fd.append('kind', kind);
       if (session.tenantId) fd.append('tenant_id', session.tenantId);
+      if (mode === 'edit' && viewTarget?.id) fd.append('member_id', viewTarget.id);
 
       const res = await fetch('/api/admin/members/upload', {
         method: 'POST',
@@ -730,33 +765,57 @@ export default function GymDashboard() {
         error?: string;
       };
       if (!res.ok || !json.ok) {
-        setEnrollError(json.error ?? 'Could not upload image.');
+        const msg = json.error ?? 'Could not upload image.';
+        if (mode === 'edit') setProfileEditError(msg);
+        else setEnrollError(msg);
         return;
       }
-      if (kind === 'photo' && json.url) {
+      if (mode === 'edit') {
+        if (kind === 'photo' && json.url) {
+          setProfileEditPhotoUrl(json.url);
+        } else if (kind === 'aadhaar' && json.path) {
+          setProfileEditAadhaarPath(json.path);
+          setKycSignedUrl(null);
+        }
+      } else if (kind === 'photo' && json.url) {
         setPhotoUrl(json.url);
       } else if (kind === 'aadhaar' && json.path) {
         setAadhaarPath(json.path);
       }
     } catch {
-      setEnrollError('Image upload failed. Please try again.');
+      const msg = 'Image upload failed. Please try again.';
+      if (mode === 'edit') setProfileEditError(msg);
+      else setEnrollError(msg);
     } finally {
-      if (kind === 'photo') setPhotoUploading(false);
-      else setAadhaarUploading(false);
+      if (mode === 'edit') {
+        if (kind === 'photo') setProfileEditPhotoUploading(false);
+        else setProfileEditAadhaarUploading(false);
+      } else {
+        if (kind === 'photo') setPhotoUploading(false);
+        else setAadhaarUploading(false);
+      }
     }
   }
 
-  async function openWebcamCapture() {
+  async function openWebcamCapture(
+    target: 'enroll_photo' | 'edit_photo' | 'edit_aadhaar' = 'enroll_photo'
+  ) {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setEnrollError('Camera not available on this device. Use Gallery Upload instead.');
+      const msg = 'Camera not available on this device. Use Gallery Upload instead.';
+      if (target === 'enroll_photo') setEnrollError(msg);
+      else setProfileEditError(msg);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      const facingMode = target === 'edit_aadhaar' ? 'environment' : 'user';
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode } });
+      setCameraTarget(target);
       setCameraStream(stream);
       setCameraOpen(true);
     } catch {
-      setEnrollError('Camera permission denied. Use Gallery Upload or allow camera access.');
+      const msg = 'Camera permission denied. Use Gallery Upload or allow camera access.';
+      if (target === 'enroll_photo') setEnrollError(msg);
+      else setProfileEditError(msg);
     }
   }
 
@@ -774,6 +833,17 @@ export default function GymDashboard() {
     setResetPassResult(null);
     setCopiedResetPass(false);
     setFeeEditOpen(false);
+    setProfileEditOpen(false);
+    setProfileEditError(null);
+    setProfileEditName(member.full_name || '');
+    setProfileEditEmail(member.email || '');
+    setProfileEditEmg(member.emergency_contact || '');
+    setProfileEditDob(member.date_of_birth || '');
+    setProfileEditAge(member.age ? String(member.age) : '');
+    setProfileEditGender(member.gender || '');
+    setProfileEditProfession(member.profession || '');
+    setProfileEditPhotoUrl(member.photo_url || null);
+    setProfileEditAadhaarPath(member.aadhaar_photo_url || null);
     setFeeEditAmount(
       String(member.custom_fee_amount ?? member.amount_paid ?? '')
     );
@@ -809,6 +879,47 @@ export default function GymDashboard() {
       alert('Could not load Aadhaar KYC document.');
     } finally {
       setKycLoading(false);
+    }
+  }
+
+  async function saveMemberProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!viewTarget) return;
+    setProfileEditBusy(true);
+    setProfileEditError(null);
+    try {
+      const res = await fetch('/api/admin/members', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_profile',
+          tenant_id: session?.tenantId ?? null,
+          member_id: viewTarget.id,
+          full_name: profileEditName.trim(),
+          email: profileEditEmail.trim() || null,
+          emergency_phone: profileEditEmg.trim() || null,
+          date_of_birth: profileEditDob.trim() || null,
+          age: profileEditAge.trim() ? Number(profileEditAge) : null,
+          gender: profileEditGender || null,
+          profession: profileEditProfession.trim() || null,
+          photo_url: profileEditPhotoUrl,
+          aadhaar_photo_url: profileEditAadhaarPath,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; member?: Member; error?: string };
+      if (!res.ok || !json.ok || !json.member) {
+        setProfileEditError(json.error ?? 'Could not update member profile.');
+        return;
+      }
+      setViewTarget(json.member);
+      setProfileEditOpen(false);
+      setKycSignedUrl(null);
+      void fetchMembers(session?.tenantId);
+    } catch {
+      setProfileEditError('Could not update member profile.');
+    } finally {
+      setProfileEditBusy(false);
     }
   }
 
@@ -3609,6 +3720,177 @@ export default function GymDashboard() {
               </div>
             )}
 
+            {profileEditOpen && (
+              <form onSubmit={saveMemberProfile} className="space-y-2.5 border-t border-line bg-wash/30 px-4 py-3">
+                <p className="text-[11px] font-semibold text-ink">Edit Profile &amp; KYC</p>
+                {profileEditError && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700">
+                    {profileEditError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-line bg-white p-2 space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      Member Photo
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {profileEditPhotoUrl ? (
+                        <img
+                          src={profileEditPhotoUrl}
+                          alt="Member preview"
+                          className="h-9 w-9 rounded-full border border-line object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-line bg-wash text-[10px] text-faint shrink-0">
+                          None
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={profileEditPhotoUploading}
+                          onClick={() => void openWebcamCapture('edit_photo')}
+                          className="inline-flex items-center gap-1 rounded border border-line bg-white px-2 py-1 text-[10px] font-medium text-ink-2 hover:bg-wash disabled:opacity-50"
+                        >
+                          <Camera className="h-3 w-3" />
+                          Camera
+                        </button>
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-line bg-white px-2 py-1 text-[10px] font-medium text-ink-2 hover:bg-wash">
+                          <Upload className="h-3 w-3" />
+                          {profileEditPhotoUploading ? 'Uploading…' : 'Gallery'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void uploadMemberAsset(f, 'photo', 'edit');
+                              e.currentTarget.value = '';
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-line bg-white p-2 space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      Optional Aadhaar KYC
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={profileEditAadhaarUploading}
+                        onClick={() => void openWebcamCapture('edit_aadhaar')}
+                        className="inline-flex items-center gap-1 rounded border border-line bg-white px-2 py-1 text-[10px] font-medium text-ink-2 hover:bg-wash disabled:opacity-50"
+                      >
+                        <Camera className="h-3 w-3" />
+                        Camera
+                      </button>
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-line bg-white px-2 py-1 text-[10px] font-medium text-ink-2 hover:bg-wash">
+                        <Upload className="h-3 w-3" />
+                        {profileEditAadhaarUploading ? 'Uploading…' : 'Gallery'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadMemberAsset(f, 'aadhaar', 'edit');
+                            e.currentTarget.value = '';
+                          }}
+                        />
+                      </label>
+                      {profileEditAadhaarPath && (
+                        <span className="text-[10px] font-medium text-emerald-700">
+                          Ready
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={profileEditName}
+                    onChange={(e) => setProfileEditName(e.target.value)}
+                    placeholder="Full Name"
+                    required
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <input
+                    type="email"
+                    value={profileEditEmail}
+                    onChange={(e) => setProfileEditEmail(e.target.value)}
+                    placeholder="Email (optional)"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={profileEditEmg}
+                    onChange={(e) => setProfileEditEmg(e.target.value)}
+                    placeholder="Emergency Contact"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <input
+                    value={profileEditProfession}
+                    onChange={(e) => setProfileEditProfession(e.target.value)}
+                    placeholder="Profession (e.g. Engineer)"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="date"
+                    value={profileEditDob}
+                    onChange={(e) => handleProfileEditDobChange(e.target.value)}
+                    title="Date of Birth"
+                    className="rounded-lg border border-line bg-white px-2 py-1.5 text-xs text-ink"
+                  />
+                  <input
+                    type="number"
+                    min="5"
+                    max="120"
+                    value={profileEditAge}
+                    onChange={(e) => setProfileEditAge(e.target.value)}
+                    placeholder="Age"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <select
+                    value={profileEditGender}
+                    onChange={(e) => setProfileEditGender(e.target.value)}
+                    className="rounded-lg border border-line bg-white px-2 py-1.5 text-xs text-ink"
+                  >
+                    <option value="">Gender</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={profileEditBusy || profileEditPhotoUploading || profileEditAadhaarUploading}
+                    className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {profileEditBusy ? 'Saving…' : 'Save Profile'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProfileEditOpen(false)}
+                    className="px-2 py-1.5 text-[11px] text-muted"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
             {feeEditOpen && (
               <form onSubmit={saveCustomFee} className="space-y-2 border-t border-line bg-wash/30 px-4 py-3">
                 <p className="text-[11px] font-semibold text-ink">Adjust Plan &amp; Fee</p>
@@ -3736,7 +4018,21 @@ export default function GymDashboard() {
             <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
               <button
                 type="button"
-                onClick={() => setFeeEditOpen((v) => !v)}
+                onClick={() => {
+                  setProfileEditOpen((v) => !v);
+                  setFeeEditOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11px] text-ink-2 transition hover:bg-wash hover:text-ink"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Profile
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFeeEditOpen((v) => !v);
+                  setProfileEditOpen(false);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11px] text-ink-2 transition hover:bg-wash hover:text-ink"
               >
                 <Pencil className="h-3.5 w-3.5" />
@@ -3804,7 +4100,7 @@ export default function GymDashboard() {
 
       {/* Member picker for the Link Biometric / Extend Membership actions. */}
       {cameraOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-sm rounded-xl border border-line bg-white p-4 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink">Live Camera Capture</h3>
@@ -3842,11 +4138,18 @@ export default function GymDashboard() {
                     canvas.toBlob(
                       (blob) => {
                         if (blob) {
-                          const file = new File([blob], `member-photo-${Date.now()}.jpg`, {
+                          const file = new File([blob], `member-${cameraTarget}-${Date.now()}.jpg`, {
                             type: 'image/jpeg',
                           });
+                          const currentTarget = cameraTarget;
                           closeWebcamCapture();
-                          void uploadMemberAsset(file, 'photo');
+                          if (currentTarget === 'edit_photo') {
+                            void uploadMemberAsset(file, 'photo', 'edit');
+                          } else if (currentTarget === 'edit_aadhaar') {
+                            void uploadMemberAsset(file, 'aadhaar', 'edit');
+                          } else {
+                            void uploadMemberAsset(file, 'photo', 'enroll');
+                          }
                         }
                       },
                       'image/jpeg',
