@@ -36,7 +36,7 @@ import {
  */
 
 const INPUT =
-  'w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15 disabled:opacity-60';
+  'w-full rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2.5 text-sm text-[#F5F7FA] placeholder:text-[#8A94A6] outline-none focus:border-[#10B981] disabled:opacity-60';
 
 /** Mirrors the database rule exactly: ^[a-z0-9._]{3,20}$ after lower-casing. */
 export const HANDLE_PATTERN = /^[a-z0-9._]{3,20}$/;
@@ -173,19 +173,19 @@ export default function AccountSettings({
   return (
     <div className="space-y-4">
       {/* ---- @handle ------------------------------------------------------ */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+      <section className="rounded-2xl border border-white/[0.07] bg-[#121417] p-5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
             <Shield className="h-4 w-4" />
           </span>
           <div>
-            <h3 className="text-sm font-extrabold tracking-tight">Change @handle</h3>
-            <p className="text-[11px] text-slate-500">What your gym calls you at the desk</p>
+            <h3 className="text-sm font-bold tracking-tight text-[#F5F7FA]">Change @handle</h3>
+            <p className="text-[11px] text-[#8A94A6]">What your gym calls you at the desk</p>
           </div>
         </div>
 
         <form onSubmit={submitHandle} className="mt-3.5">
-          <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+          <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
             @handle
           </label>
           <div className="flex gap-2">
@@ -195,8 +195,6 @@ export default function AccountSettings({
                 setHandle(event.target.value);
                 setHandleError(null);
               }}
-              // Disabled during the cooldown rather than hidden: the member can
-              // still see their handle and understand why it is stuck.
               disabled={cooldown !== null}
               placeholder="rahul.kumar"
               autoCapitalize="none"
@@ -207,14 +205,14 @@ export default function AccountSettings({
             <button
               type="submit"
               disabled={handleBusy || cooldown !== null || !handleChanged || !!localProblem}
-              className="shrink-0 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:opacity-40"
+              className="shrink-0 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#0A0B0D] transition hover:bg-emerald-400 disabled:opacity-40"
             >
               {handleBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
             </button>
           </div>
 
           {cooldown !== null ? (
-            <p className="mt-2 flex items-start gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800">
+            <p className="mt-2 flex items-start gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-medium text-amber-300">
               <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
               You can change your @handle again in {cooldown} day{cooldown === 1 ? '' : 's'}.
               Handles are how people find you, so we ask you to keep one for a while.
@@ -222,11 +220,11 @@ export default function AccountSettings({
           ) : (
             <>
               {handleError && (
-                <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700">
+                <p className="mt-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-[11px] font-medium text-rose-300">
                   {handleError}
                 </p>
               )}
-              <p className="mt-1.5 text-[11px] text-slate-400">
+              <p className="mt-1.5 text-[11px] text-[#8A94A6]">
                 3–20 characters: letters, numbers, dots and underscores. You can change it
                 once every 30 days.
               </p>
@@ -236,21 +234,21 @@ export default function AccountSettings({
       </section>
 
       {/* ---- Edit profile -------------------------------------------------- */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <section className="rounded-2xl border border-white/[0.07] bg-[#121417] p-5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#181B1F] text-[#8A94A6]">
               <Pencil className="h-4 w-4" />
             </span>
             <div>
-              <h3 className="text-sm font-extrabold tracking-tight">Your details</h3>
-              <p className="text-[11px] text-slate-500">Name, emergency contact, personal info</p>
+              <h3 className="text-sm font-bold tracking-tight text-[#F5F7FA]">Your details</h3>
+              <p className="text-[11px] text-[#8A94A6]">Name, emergency contact, personal info</p>
             </div>
           </div>
           {!editing && (
             <button
               onClick={() => setEditing(true)}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-slate-300"
+              className="rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-1.5 text-[11px] font-semibold text-[#F5F7FA] transition hover:bg-white/[0.08]"
             >
               Edit
             </button>
@@ -260,7 +258,7 @@ export default function AccountSettings({
         {editing ? (
           <form onSubmit={submitProfile} className="mt-3.5 space-y-3">
             <div>
-              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
                 Display name
               </label>
               <input
@@ -273,7 +271,7 @@ export default function AccountSettings({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
                 Emergency phone
               </label>
               <input
@@ -287,7 +285,7 @@ export default function AccountSettings({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
                   Gender
                 </label>
                 <select
@@ -303,7 +301,7 @@ export default function AccountSettings({
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
                   Date of birth
                 </label>
                 <input
@@ -319,14 +317,14 @@ export default function AccountSettings({
               <button
                 type="button"
                 onClick={resetForm}
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition"
+                className="flex-1 rounded-xl border border-white/[0.08] bg-[#181B1F] px-4 py-2.5 text-xs font-semibold text-[#F5F7FA] transition hover:bg-white/[0.08]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={profileBusy}
-                className="flex-1 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60"
+                className="flex-1 rounded-xl bg-[#10B981] px-4 py-2.5 text-xs font-semibold text-[#0A0B0D] transition hover:bg-emerald-400 disabled:opacity-60"
               >
                 {profileBusy ? (
                   <Loader2 className="mx-auto h-3.5 w-3.5 animate-spin" />
@@ -348,8 +346,8 @@ export default function AccountSettings({
               { label: 'Date of birth', value: profile.date_of_birth ?? 'Not set' },
             ].map((row) => (
               <div key={row.label} className="flex items-center justify-between gap-3">
-                <dt className="font-medium text-slate-500">{row.label}</dt>
-                <dd className="truncate font-semibold text-slate-800">{row.value}</dd>
+                <dt className="font-medium text-[#8A94A6]">{row.label}</dt>
+                <dd className="truncate font-semibold text-[#F5F7FA]">{row.value}</dd>
               </div>
             ))}
           </dl>
@@ -357,44 +355,44 @@ export default function AccountSettings({
       </section>
 
       {/* ---- Security ------------------------------------------------------ */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+      <section className="rounded-2xl border border-white/[0.07] bg-[#121417] p-5">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
             <KeyRound className="h-4 w-4" />
           </span>
           <div>
-            <h3 className="text-sm font-extrabold tracking-tight">Security</h3>
-            <p className="text-[11px] text-slate-500">Password and signed-in devices</p>
+            <h3 className="text-sm font-bold tracking-tight text-[#F5F7FA]">Security</h3>
+            <p className="text-[11px] text-[#8A94A6]">Password and signed-in devices</p>
           </div>
         </div>
 
         <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5">
-            <span className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <KeyRound className="h-3.5 w-3.5 text-slate-400" /> Password
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#181B1F] px-3 py-2.5">
+            <span className="flex items-center gap-2 text-xs font-semibold text-[#F5F7FA]">
+              <KeyRound className="h-3.5 w-3.5 text-[#8A94A6]" /> Password
             </span>
             {passwordDone ? (
-              <span className="flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+              <span className="flex items-center gap-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/15 px-2 py-0.5 text-[10px] font-bold text-[#10B981]">
                 <Check className="h-3 w-3" /> Set
               </span>
             ) : (
-              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                 Not set
               </span>
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5">
-            <span className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <Smartphone className="h-3.5 w-3.5 text-slate-400" /> Active devices
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#181B1F] px-3 py-2.5">
+            <span className="flex items-center gap-2 text-xs font-semibold text-[#F5F7FA]">
+              <Smartphone className="h-3.5 w-3.5 text-[#8A94A6]" /> Active devices
             </span>
-            <span className="text-[10px] font-medium text-slate-500">This device only</span>
+            <span className="text-[10px] font-medium text-[#8A94A6]">This device only</span>
           </div>
         </div>
 
         <button
           onClick={onLogout}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
         >
           <LogOut className="h-3.5 w-3.5" /> Log out
         </button>

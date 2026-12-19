@@ -58,11 +58,20 @@ export async function GET(request: Request) {
     query = query.eq('exercise_name', exerciseFilter);
   }
 
-  const [{ data: logs, error }, { data: catalogRows }] = await Promise.all([
+  const [{ data: logs, error }, { data: catalogRows }, { data: activePlan }] = await Promise.all([
     query,
     supabaseAdmin
       .from('exercise_catalog')
       .select('name, default_increment_kg'),
+    supabaseAdmin
+      .from('member_workout_plans')
+      .select('plan_json')
+      .eq('tenant_id', ctx.tenantId)
+      .eq('member_id', ctx.memberId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   if (error) return databaseError(error, 'Could not load workout logs.');
@@ -70,6 +79,37 @@ export async function GET(request: Request) {
   const incrementByName = new Map<string, number>();
   for (const c of catalogRows ?? []) {
     incrementByName.set(String(c.name), Number(c.default_increment_kg || 2.5));
+  }
+
+  const planConfigByName = new Map<
+    string,
+    { repMin: number; repMax: number; targetSets?: number; incrementKg: number; targetRir: number }
+  >();
+  const planDays = (
+    (activePlan?.plan_json as {
+      days?: Array<{
+        exercises?: Array<{
+          name: string;
+          rep_min?: number;
+          rep_max?: number;
+          target_sets?: number;
+          sets?: number;
+          default_increment_kg?: number;
+          target_rir?: number;
+        }>;
+      }>;
+    } | null)?.days ?? []
+  );
+  for (const d of planDays) {
+    for (const ex of d.exercises ?? []) {
+      planConfigByName.set(ex.name, {
+        repMin: Number(ex.rep_min ?? 8),
+        repMax: Number(ex.rep_max ?? 12),
+        targetSets: Number(ex.target_sets ?? ex.sets ?? 3),
+        incrementKg: Number(ex.default_increment_kg ?? incrementByName.get(ex.name) ?? 2.5),
+        targetRir: Number(ex.target_rir ?? 1),
+      });
+    }
   }
 
   const workingRowsByExercise = new Map<string, WorkoutLogRow[]>();
@@ -116,8 +156,16 @@ export async function GET(request: Request) {
       if (w * reps > bestVol) bestVol = w * reps;
     }
 
-    const inc = incrementByName.get(exName) ?? 2.5;
-    const recommendation = recommendDoubleProgression(lastWorkingSets, 8, 12, inc, 1);
+    const cfg = planConfigByName.get(exName);
+    const inc = cfg?.incrementKg ?? incrementByName.get(exName) ?? 2.5;
+    const recommendation = recommendDoubleProgression(
+      lastWorkingSets,
+      cfg?.repMin ?? 8,
+      cfg?.repMax ?? 12,
+      inc,
+      cfg?.targetRir ?? 1,
+      { targetSets: cfg?.targetSets }
+    );
 
     summaryMap[exName] = {
       last_weight_kg: Number(rows[0].weight_kg),

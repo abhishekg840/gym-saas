@@ -201,6 +201,7 @@ export interface WorkingSetSample {
   weight_kg: number;
   reps: number;
   rir?: number | null;
+  is_warmup?: boolean | null;
 }
 
 export interface ProgressionRecommendation {
@@ -210,17 +211,32 @@ export interface ProgressionRecommendation {
   reason: string;
 }
 
+export interface DoubleProgressionOptions {
+  targetSets?: number;
+  deloadRequested?: boolean;
+}
+
 /**
  * Deterministic double-progression recommender.
+ * - Excludes warm-up sets.
+ * - Anchors on the top working weight (never averages down below a successful working weight).
+ * - Rule 1: If all required working sets at topWeight hit >= repMax (and RIR OK), increase by incrementKg and reset to repMin.
+ * - Rule 2: Otherwise maintain topWeight and push reps toward repMax.
+ * - Rule 3: Never lower working weight unless deloadRequested === true.
  */
 export function recommendDoubleProgression(
   lastWorkingSets: WorkingSetSample[],
   repMin: number,
   repMax: number,
   incrementKg = 2.5,
-  targetRir = 2
+  targetRir = 2,
+  options?: DoubleProgressionOptions
 ): ProgressionRecommendation {
-  if (!lastWorkingSets || lastWorkingSets.length === 0) {
+  const working = (lastWorkingSets ?? []).filter(
+    (s) => !s.is_warmup && Number(s.reps) > 0 && Number(s.weight_kg) >= 0
+  );
+
+  if (working.length === 0) {
     return {
       action: 'hold',
       next_weight_kg: 0,
@@ -229,50 +245,43 @@ export function recommendDoubleProgression(
     };
   }
 
-  const avgWeight =
-    lastWorkingSets.reduce((s, x) => s + Number(x.weight_kg || 0), 0) / lastWorkingSets.length;
-  const roundedWeight = Math.round(avgWeight * 2) / 2;
-  const minRepsHit = Math.min(...lastWorkingSets.map((s) => Number(s.reps || 0)));
-  const avgReps = Math.round(
-    lastWorkingSets.reduce((s, x) => s + Number(x.reps || 0), 0) / lastWorkingSets.length
+  const topWeight = Math.max(...working.map((s) => Number(s.weight_kg)));
+  const setsAtTop = working.filter((s) => Number(s.weight_kg) >= topWeight);
+  const requiredSets = Math.max(1, options?.targetSets ?? working.length);
+  const minRepsAtTop = Math.min(...setsAtTop.map((s) => Number(s.reps)));
+  const rirOk = setsAtTop.every(
+    (s) => s.rir === undefined || s.rir === null || s.rir >= targetRir - 1
   );
-  const rirOk = lastWorkingSets.every((s) => s.rir === undefined || s.rir === null || s.rir >= targetRir - 1);
 
-  if (minRepsHit >= repMax && rirOk) {
-    const nextW = Math.round((roundedWeight + incrementKg) * 2) / 2;
+  if (options?.deloadRequested) {
+    const deloadWeight = Math.max(
+      0,
+      Math.round((topWeight * 0.9) / Math.max(0.5, incrementKg)) * Math.max(0.5, incrementKg)
+    );
+    return {
+      action: 'deload',
+      next_weight_kg: deloadWeight,
+      target_reps: repMin,
+      reason: `Deload requested: reduce to ${deloadWeight} kg × ${repMin} reps to recover.`,
+    };
+  }
+
+  if (setsAtTop.length >= requiredSets && minRepsAtTop >= repMax && rirOk) {
+    const nextW = Math.round((topWeight + incrementKg) * 4) / 4;
     return {
       action: 'increase_weight',
       next_weight_kg: nextW,
       target_reps: repMin,
-      reason: `All sets hit ${repMax}+ reps. Progress +${incrementKg} kg to ${nextW} kg × ${repMin}.`,
+      reason: `Increase to ${nextW} kg and aim for ${repMin} reps.`,
     };
   }
 
-  if (minRepsHit >= repMin) {
-    const nextReps = Math.min(repMax, avgReps + 1);
-    return {
-      action: 'add_reps',
-      next_weight_kg: roundedWeight,
-      target_reps: nextReps,
-      reason: `Keep ${roundedWeight} kg and aim for ${nextReps} reps across sets.`,
-    };
-  }
-
-  if (minRepsHit < Math.max(1, repMin - 2)) {
-    const deloadW = Math.max(0, Math.round((roundedWeight - incrementKg) * 2) / 2);
-    return {
-      action: 'deload',
-      next_weight_kg: deloadW,
-      target_reps: repMin,
-      reason: `Missed target floor (${minRepsHit} < ${repMin}). Reset to ${deloadW} kg × ${repMin}.`,
-    };
-  }
-
+  const nextReps = Math.min(repMax, Math.max(repMin, minRepsAtTop + 1));
   return {
-    action: 'hold',
-    next_weight_kg: roundedWeight,
-    target_reps: repMin,
-    reason: `Hold ${roundedWeight} kg until all sets reach ${repMin} reps cleanly.`,
+    action: 'add_reps',
+    next_weight_kg: topWeight,
+    target_reps: nextReps,
+    reason: `Keep ${topWeight} kg and aim for ${nextReps} reps across sets.`,
   };
 }
 

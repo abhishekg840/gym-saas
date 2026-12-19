@@ -10,6 +10,8 @@ import {
   Droplets,
   Dumbbell,
   Flame,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Scale,
@@ -244,10 +246,15 @@ export default function MemberProPanel({
   const [customExercises, setCustomExercises] = useState<GeneratedExercise[]>([]);
   const [newExerciseName, setNewExerciseName] = useState('');
 
-  // Sticky rest timer state
-  const [timerSeconds, setTimerSeconds] = useState(0);
-  const [timerRunning, setTimerRunning] = useState(false);
+  // Sticky timestamp-based rest timer state
+  const [timerExercise, setTimerExercise] = useState('');
+  const [timerTotalMs, setTimerTotalMs] = useState(0);
+  const [timerTargetMs, setTimerTargetMs] = useState<number | null>(null);
+  const [timerPausedLeftMs, setTimerPausedLeftMs] = useState<number | null>(null);
+  const [timerRemainingMs, setTimerRemainingMs] = useState(0);
+  const timerFinishedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastQuickTapRef = useRef<Record<string, number>>({});
 
   // Diet & Macros state
   const [dietType, setDietType] = useState<'veg' | 'eggetarian' | 'non_veg'>('veg');
@@ -461,27 +468,36 @@ export default function MemberProPanel({
     void loadProData();
   }, [loadProData]);
 
-  // Countdown rest timer
+  // Timestamp-based countdown rest timer (survives tab switches / backgrounding)
   useEffect(() => {
-    if (!timerRunning) {
+    if (timerTargetMs === null || timerPausedLeftMs !== null) {
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
-    timerRef.current = setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          playTimerBeep();
-          onFlash('Rest finished — next set!');
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+
+    const syncTimer = () => {
+      const left = Math.max(0, timerTargetMs - Date.now());
+      setTimerRemainingMs(left);
+      if (left <= 0 && !timerFinishedRef.current) {
+        timerFinishedRef.current = true;
+        setTimerTargetMs(null);
+        setTimerRemainingMs(0);
+        playTimerBeep();
+        onFlash('Rest finished — next set!');
+      }
+    };
+
+    syncTimer();
+    timerRef.current = setInterval(syncTimer, 250);
+    document.addEventListener('visibilitychange', syncTimer);
+    window.addEventListener('focus', syncTimer);
+
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      document.removeEventListener('visibilitychange', syncTimer);
+      window.removeEventListener('focus', syncTimer);
     };
-  }, [timerRunning, onFlash]);
+  }, [timerTargetMs, timerPausedLeftMs, onFlash]);
 
   const days = workoutPlan?.plan_json?.days ?? [];
   const currentDay = days[activeDayIdx] ?? days[0] ?? null;
@@ -543,9 +559,49 @@ export default function MemberProPanel({
     };
   }, [setTables]);
 
-  function startRestTimer(seconds: number) {
-    setTimerSeconds(Math.max(15, seconds));
-    setTimerRunning(true);
+  function startRestTimer(seconds: number, exerciseName = 'Rest') {
+    const ms = Math.max(5, seconds) * 1000;
+    timerFinishedRef.current = false;
+    setTimerExercise(exerciseName);
+    setTimerTotalMs(ms);
+    setTimerPausedLeftMs(null);
+    setTimerTargetMs(Date.now() + ms);
+    setTimerRemainingMs(ms);
+  }
+
+  function togglePauseRestTimer() {
+    if (timerPausedLeftMs !== null) {
+      setTimerTargetMs(Date.now() + timerPausedLeftMs);
+      setTimerPausedLeftMs(null);
+    } else if (timerTargetMs !== null) {
+      const left = Math.max(0, timerTargetMs - Date.now());
+      setTimerPausedLeftMs(left);
+      setTimerRemainingMs(left);
+      setTimerTargetMs(null);
+    }
+  }
+
+  function adjustRestTimer(deltaSeconds: number) {
+    const deltaMs = deltaSeconds * 1000;
+    if (timerPausedLeftMs !== null) {
+      const next = Math.max(0, timerPausedLeftMs + deltaMs);
+      setTimerPausedLeftMs(next);
+      setTimerRemainingMs(next);
+      if (next > timerTotalMs) setTimerTotalMs(next);
+    } else if (timerTargetMs !== null) {
+      const nextTarget = Math.max(Date.now(), timerTargetMs + deltaMs);
+      const nextLeft = Math.max(0, nextTarget - Date.now());
+      setTimerTargetMs(nextTarget);
+      setTimerRemainingMs(nextLeft);
+      if (nextLeft > timerTotalMs) setTimerTotalMs(nextLeft);
+    }
+  }
+
+  function skipRestTimer() {
+    timerFinishedRef.current = true;
+    setTimerTargetMs(null);
+    setTimerPausedLeftMs(null);
+    setTimerRemainingMs(0);
   }
 
   async function handleCheckout() {
@@ -775,7 +831,7 @@ export default function MemberProPanel({
         },
       }));
 
-      startRestTimer(ex.rest_seconds || 90);
+      startRestTimer(ex.rest_seconds || 90, ex.name);
     } catch {
       onFlash('Could not save set.');
       setSetTables((prev) => {
@@ -839,8 +895,40 @@ export default function MemberProPanel({
     }
   }
 
+  function applyTotalsDelta(
+    prev: { calories: number; protein_g: number; carbs_g: number; fats_g: number },
+    delta: { calories: number; protein_g: number; carbs_g: number; fats_g: number }
+  ) {
+    return {
+      calories: Math.max(0, Math.round((prev.calories + delta.calories) * 10) / 10),
+      protein_g: Math.max(0, Math.round((prev.protein_g + delta.protein_g) * 10) / 10),
+      carbs_g: Math.max(0, Math.round((prev.carbs_g + delta.carbs_g) * 10) / 10),
+      fats_g: Math.max(0, Math.round((prev.fats_g + delta.fats_g) * 10) / 10),
+    };
+  }
+
   async function handleQuickAddFood(item: IndianFoodItem) {
-    setLoggingFood(true);
+    // Prevent accidental double-click within 300ms while still allowing rapid multi-item logging
+    const now = Date.now();
+    if (now - (lastQuickTapRef.current[item.id] ?? 0) < 300) return;
+    lastQuickTapRef.current[item.id] = now;
+
+    const tempId = `temp_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticRow: NutritionLogRow = {
+      id: tempId,
+      meal_slot: mealSlot,
+      food_name: item.name,
+      quantity_label: item.quantity_label,
+      calories: item.calories,
+      protein_g: item.protein_g,
+      carbs_g: item.carbs_g,
+      fats_g: item.fats_g,
+    };
+
+    // Immediate optimistic update (no full tab reload)
+    setNutritionLogs((prev) => [optimisticRow, ...prev]);
+    setTotals((prev) => applyTotalsDelta(prev, item));
+
     try {
       const res = await fetch('/api/member/pro/nutrition', {
         method: 'POST',
@@ -854,17 +942,36 @@ export default function MemberProPanel({
           meal_slot: mealSlot,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !json.ok) {
-        onFlash(json.error ?? 'Could not log food.');
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        log?: NutritionLogRow;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.ok || !json.log) {
+        setNutritionLogs((prev) => prev.filter((r) => r.id !== tempId));
+        setTotals((prev) =>
+          applyTotalsDelta(prev, {
+            calories: -item.calories,
+            protein_g: -item.protein_g,
+            carbs_g: -item.carbs_g,
+            fats_g: -item.fats_g,
+          })
+        );
+        onFlash(json?.error ?? 'Could not log food.');
         return;
       }
-      await loadProData();
-      onFlash(`Added ${item.name} (+${item.protein_g}g protein)`);
+      setNutritionLogs((prev) => prev.map((r) => (r.id === tempId ? json.log! : r)));
     } catch {
+      setNutritionLogs((prev) => prev.filter((r) => r.id !== tempId));
+      setTotals((prev) =>
+        applyTotalsDelta(prev, {
+          calories: -item.calories,
+          protein_g: -item.protein_g,
+          carbs_g: -item.carbs_g,
+          fats_g: -item.fats_g,
+        })
+      );
       onFlash('Could not log food.');
-    } finally {
-      setLoggingFood(false);
     }
   }
 
@@ -943,6 +1050,27 @@ export default function MemberProPanel({
   }
 
   async function handleScaleFood(id: string, scaleFactor: number) {
+    const target = nutritionLogs.find((r) => r.id === id);
+    if (!target || id.startsWith('temp_')) return;
+
+    const scaled: NutritionLogRow = {
+      ...target,
+      calories: Math.round(Number(target.calories) * scaleFactor * 10) / 10,
+      protein_g: Math.round(Number(target.protein_g) * scaleFactor * 10) / 10,
+      carbs_g: Math.round(Number(target.carbs_g) * scaleFactor * 10) / 10,
+      fats_g: Math.round(Number(target.fats_g) * scaleFactor * 10) / 10,
+    };
+
+    setNutritionLogs((prev) => prev.map((r) => (r.id === id ? scaled : r)));
+    setTotals((prev) =>
+      applyTotalsDelta(prev, {
+        calories: scaled.calories - target.calories,
+        protein_g: scaled.protein_g - target.protein_g,
+        carbs_g: scaled.carbs_g - target.carbs_g,
+        fats_g: scaled.fats_g - target.fats_g,
+      })
+    );
+
     try {
       const res = await fetch('/api/member/pro/nutrition', {
         method: 'PATCH',
@@ -955,14 +1083,34 @@ export default function MemberProPanel({
           scale_factor: scaleFactor,
         }),
       });
-      if (res.ok) await loadProData();
+      if (!res.ok) {
+        setNutritionLogs((prev) => prev.map((r) => (r.id === id ? target : r)));
+        setTotals((prev) =>
+          applyTotalsDelta(prev, {
+            calories: target.calories - scaled.calories,
+            protein_g: target.protein_g - scaled.protein_g,
+            carbs_g: target.carbs_g - scaled.carbs_g,
+            fats_g: target.fats_g - scaled.fats_g,
+          })
+        );
+        onFlash('Could not update portion.');
+      }
     } catch {
-      // ignore
+      setNutritionLogs((prev) => prev.map((r) => (r.id === id ? target : r)));
+      setTotals((prev) =>
+        applyTotalsDelta(prev, {
+          calories: target.calories - scaled.calories,
+          protein_g: target.protein_g - scaled.protein_g,
+          carbs_g: target.carbs_g - scaled.carbs_g,
+          fats_g: target.fats_g - scaled.fats_g,
+        })
+      );
+      onFlash('Could not update portion.');
     }
   }
 
   async function handleLogWater(amountMl: number) {
-    setWaterBusy(true);
+    setWaterMl((w) => w + amountMl);
     try {
       const res = await fetch('/api/member/pro/water', {
         method: 'POST',
@@ -975,14 +1123,13 @@ export default function MemberProPanel({
           amount_ml: amountMl,
         }),
       });
-      if (res.ok) {
-        setWaterMl((w) => w + amountMl);
-        onFlash(`+${amountMl} ml water logged`);
+      if (!res.ok) {
+        setWaterMl((w) => Math.max(0, w - amountMl));
+        onFlash('Could not save water intake.');
       }
     } catch {
-      // ignore
-    } finally {
-      setWaterBusy(false);
+      setWaterMl((w) => Math.max(0, w - amountMl));
+      onFlash('Could not save water intake.');
     }
   }
 
@@ -1023,14 +1170,33 @@ export default function MemberProPanel({
   }
 
   async function handleDeleteFood(id: string) {
+    const target = nutritionLogs.find((r) => r.id === id);
+    if (!target || id.startsWith('temp_')) return;
+
+    setNutritionLogs((prev) => prev.filter((r) => r.id !== id));
+    setTotals((prev) =>
+      applyTotalsDelta(prev, {
+        calories: -target.calories,
+        protein_g: -target.protein_g,
+        carbs_g: -target.carbs_g,
+        fats_g: -target.fats_g,
+      })
+    );
+
     try {
       const res = await fetch(
         `/api/member/pro/nutrition${scopeQuery ? `${scopeQuery}&id=${id}` : `?id=${id}`}`,
         { method: 'DELETE', credentials: 'same-origin' }
       );
-      if (res.ok) await loadProData();
+      if (!res.ok) {
+        setNutritionLogs((prev) => [target, ...prev]);
+        setTotals((prev) => applyTotalsDelta(prev, target));
+        onFlash('Could not delete food entry.');
+      }
     } catch {
-      // ignore
+      setNutritionLogs((prev) => [target, ...prev]);
+      setTotals((prev) => applyTotalsDelta(prev, target));
+      onFlash('Could not delete food entry.');
     }
   }
 
@@ -1633,7 +1799,7 @@ export default function MemberProPanel({
                       )}
                       <button
                         type="button"
-                        onClick={() => startRestTimer(ex.rest_seconds)}
+                        onClick={() => startRestTimer(ex.rest_seconds, ex.name)}
                         className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium tabular-nums text-[#8A94A6] hover:text-[#F5F7FA]"
                       >
                         {ex.rest_seconds}s
@@ -1893,42 +2059,68 @@ export default function MemberProPanel({
             </div>
           )}
 
-          {/* Sticky Bottom Rest Timer Strip */}
-          {(timerSeconds > 0 || timerRunning) && (
-            <div className="fixed inset-x-0 bottom-[68px] z-30 mx-auto max-w-md px-4">
-              <div className="flex items-center justify-between rounded-xl border border-white/[0.12] bg-[#181B1F] px-4 py-2.5 text-[#F5F7FA] shadow-lg">
-                <div className="flex items-center gap-2">
-                  <Timer className="h-4 w-4 text-[#10B981]" />
-                  <span className="text-xs font-medium text-[#8A94A6]">Rest</span>
-                  <span className="font-mono text-base font-bold tabular-nums">
-                    {Math.floor(timerSeconds / 60)}:{String(timerSeconds % 60).padStart(2, '0')}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setTimerSeconds((s) => Math.max(0, s - 15))}
-                    className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#F5F7FA]"
-                  >
-                    -15s
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTimerSeconds((s) => s + 15)}
-                    className="rounded-lg border border-white/[0.08] bg-[#121417] px-2.5 py-1 text-xs font-semibold tabular-nums text-[#F5F7FA]"
-                  >
-                    +15s
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTimerRunning(false);
-                      setTimerSeconds(0);
+          {/* Sticky Floating Rest Timer Bar */}
+          {(timerTargetMs !== null || timerPausedLeftMs !== null) && (
+            <div className="fixed inset-x-0 bottom-[72px] z-30 mx-auto max-w-md px-4">
+              <div className="overflow-hidden rounded-xl border border-white/[0.12] bg-[#181B1F] text-[#F5F7FA] shadow-lg">
+                <div className="h-1 w-full bg-white/[0.06]">
+                  <div
+                    className="h-full bg-[#10B981] transition-all duration-200"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, Math.round((timerRemainingMs / Math.max(1, timerTotalMs)) * 100)))}%`,
                     }}
-                    className="rounded-lg bg-[#10B981] px-2.5 py-1 text-xs font-semibold text-[#0A0B0D]"
-                  >
-                    Skip
-                  </button>
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <Timer className="h-3.5 w-3.5 shrink-0 text-[#10B981]" />
+                      <span className="truncate text-[11px] font-medium text-[#8A94A6]">
+                        {timerExercise || 'Rest'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-xl font-bold leading-none tabular-nums">
+                      {(() => {
+                        const secs = Math.ceil(timerRemainingMs / 1000);
+                        return `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+                      })()}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => adjustRestTimer(-15)}
+                      className="rounded-lg border border-white/[0.08] bg-[#121417] px-2 py-1.5 text-[11px] font-semibold tabular-nums text-[#F5F7FA]"
+                    >
+                      -15s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adjustRestTimer(15)}
+                      className="rounded-lg border border-white/[0.08] bg-[#121417] px-2 py-1.5 text-[11px] font-semibold tabular-nums text-[#F5F7FA]"
+                    >
+                      +15s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={togglePauseRestTimer}
+                      aria-label={timerPausedLeftMs !== null ? 'Resume timer' : 'Pause timer'}
+                      className="rounded-lg border border-white/[0.08] bg-[#121417] p-1.5 text-[#F5F7FA]"
+                    >
+                      {timerPausedLeftMs !== null ? (
+                        <Play className="h-3.5 w-3.5" />
+                      ) : (
+                        <Pause className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={skipRestTimer}
+                      className="rounded-lg bg-[#10B981] px-2.5 py-1.5 text-[11px] font-semibold text-[#0A0B0D]"
+                    >
+                      Skip
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

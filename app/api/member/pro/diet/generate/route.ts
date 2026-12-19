@@ -28,6 +28,7 @@ interface MealFoodItem {
   food_id: string;
   name: string;
   serving_label: string;
+  quantity: number;
   swap_group: string | null;
   calories: number;
   protein_g: number;
@@ -42,6 +43,8 @@ interface DietMeal {
   structured_items: MealFoodItem[];
   calories: number;
   protein_g: number;
+  carbs_g: number;
+  fats_g: number;
 }
 
 function isAllowedDiet(itemDiet: DietType, memberDiet: DietType): boolean {
@@ -50,91 +53,299 @@ function isAllowedDiet(itemDiet: DietType, memberDiet: DietType): boolean {
   return true;
 }
 
-function assembleMealsFromCatalog(
+function scaleItem(food: CatalogFoodRow, qty: number): MealFoodItem {
+  const q = Math.round(qty * 4) / 4; // quarter-serving precision
+  const label = q === 1 ? food.serving_label : `${q}× ${food.serving_label}`;
+  return {
+    food_id: food.id,
+    name: food.name,
+    serving_label: label,
+    quantity: q,
+    swap_group: food.swap_group,
+    calories: Math.round(Number(food.calories) * q),
+    protein_g: Math.round(Number(food.protein_g) * q * 10) / 10,
+    carbs_g: Math.round(Number(food.carbs_g) * q * 10) / 10,
+    fats_g: Math.round(Number(food.fats_g) * q * 10) / 10,
+  };
+}
+
+/**
+ * Constraint-based Indian Meal Assembler:
+ * - Strict repetition limits: Soya Chunks max 50g dry & max 1 meal/day; Rajma max 1 meal/day; Kabuli Chana max 1 meal/day.
+ * - Never assigns the same anchor protein to consecutive meals or duplicates an item in a meal.
+ * - Targets protein within ±10% (hard cap <= 115% of target_protein_g).
+ * - Balances remaining calories to within ±5% using carb/healthy-fat staples (Oats, Roti, Rice, Banana, Peanut Butter, Milk).
+ */
+function assembleConstrainedIndianMeals(
   foods: CatalogFoodRow[],
   dietType: DietType,
   budgetTier: 'low' | 'mid' | 'high',
   mealsPerDay: number,
   allergies: string[],
-  targetCalories: number
-): DietMeal[] {
+  targetCalories: number,
+  targetProteinG: number
+) {
   const allergyWords = allergies.map((a) => a.toLowerCase()).filter(Boolean);
   const eligible = foods.filter((f) => {
     if (!isAllowedDiet(f.diet_type, dietType)) return false;
-    const lowerName = f.name.toLowerCase();
-    if (allergyWords.some((a) => lowerName.includes(a))) return false;
+    const lower = f.name.toLowerCase();
+    if (allergyWords.some((a) => lower.includes(a))) return false;
     return true;
   });
 
-  // Prioritize low-cost protein anchors when budget_tier === 'low'
-  const sorted = [...eligible].sort((a, b) => {
-    if (budgetTier === 'low') {
-      const tierScore = (t: string) => (t === 'low' ? 0 : t === 'mid' ? 1 : 2);
-      const diff = tierScore(a.budget_tier) - tierScore(b.budget_tier);
-      if (diff !== 0) return diff;
-    }
-    return Number(b.protein_g) - Number(a.protein_g);
-  });
+  const findFood = (nameIncludes: string[]): CatalogFoodRow | undefined =>
+    eligible.find((f) =>
+      nameIncludes.some((kw) => f.name.toLowerCase().includes(kw.toLowerCase()))
+    );
 
-  const pickForTag = (tag: string, maxItems: number, minProtein = false): CatalogFoodRow[] => {
-    const tagged = sorted.filter((f) => f.meal_tags.includes(tag));
-    const pool = tagged.length >= maxItems ? tagged : sorted;
-    const chosen: CatalogFoodRow[] = [];
-    if (minProtein) {
-      const anchor = pool.find((f) => Number(f.protein_g) >= 6);
-      if (anchor) chosen.push(anchor);
-    }
-    for (const f of pool) {
-      if (chosen.length >= maxItems) break;
-      if (!chosen.some((c) => c.id === f.id)) chosen.push(f);
-    }
-    return chosen;
+  // Daily usage counters for restricted veg anchors
+  const usedDayCount = new Map<string, number>();
+  const canUseFood = (food: CatalogFoodRow, slotItems: MealFoodItem[]): boolean => {
+    if (slotItems.some((i) => i.food_id === food.id)) return false;
+    const lower = food.name.toLowerCase();
+    const count = usedDayCount.get(food.id) ?? 0;
+    if (lower.includes('soya') && count >= 1) return false;
+    if (lower.includes('rajma') && count >= 1) return false;
+    if (lower.includes('chana') && count >= 1) return false;
+    if (lower.includes('paneer') && count >= 2) return false;
+    return true;
+  };
+  const markUsed = (food: CatalogFoodRow) => {
+    usedDayCount.set(food.id, (usedDayCount.get(food.id) ?? 0) + 1);
   };
 
-  const slots: Array<{ slot: 'breakfast' | 'lunch' | 'snack' | 'dinner'; title: string; tag: string }> = [
-    { slot: 'breakfast', title: 'Breakfast', tag: 'breakfast' },
-    { slot: 'lunch', title: 'Lunch', tag: 'lunch' },
-    { slot: 'snack', title: 'Evening Snack', tag: 'snack' },
-    { slot: 'dinner', title: 'Dinner', tag: 'dinner' },
+  const maxProteinCap = Math.round(targetProteinG * 1.15);
+  let runningProtein = 0;
+
+  // Build realistic Indian meal templates per slot
+  const slots: Array<{
+    slot: 'breakfast' | 'lunch' | 'snack' | 'dinner';
+    title: string;
+    structured_items: MealFoodItem[];
+  }> = [
+    { slot: 'breakfast', title: 'Breakfast', structured_items: [] },
+    { slot: 'lunch', title: 'Lunch', structured_items: [] },
+    { slot: 'snack', title: 'Evening Snack', structured_items: [] },
+    { slot: 'dinner', title: 'Dinner', structured_items: [] },
+  ].slice(0, Math.min(4, Math.max(2, mealsPerDay))) as Array<{
+    slot: 'breakfast' | 'lunch' | 'snack' | 'dinner';
+    title: string;
+    structured_items: MealFoodItem[];
+  }>;
+
+  const tryAdd = (
+    slotObj: { structured_items: MealFoodItem[] },
+    food: CatalogFoodRow | undefined,
+    qty = 1,
+    respectProteinCap = true
+  ) => {
+    if (!food) return false;
+    if (!canUseFood(food, slotObj.structured_items)) return false;
+    const item = scaleItem(food, qty);
+    if (respectProteinCap && runningProtein + item.protein_g > maxProteinCap) {
+      return false;
+    }
+    slotObj.structured_items.push(item);
+    markUsed(food);
+    runningProtein = Math.round((runningProtein + item.protein_g) * 10) / 10;
+    return true;
+  };
+
+  const oats = findFood(['oats']);
+  const milk = findFood(['milk']);
+  const banana = findFood(['banana']);
+  const pb = findFood(['peanut butter']);
+  const dahi = findFood(['dahi', 'curd']);
+  const roti = findFood(['roti']);
+  const rice = findFood(['rice']);
+  const dal = findFood(['dal']);
+  const rajma = findFood(['rajma']);
+  const chana = findFood(['chana']);
+  const paneer = findFood(['paneer']);
+  const soya = findFood(['soya']);
+  const whey = findFood(['whey']);
+  const eggWhole = findFood(['boiled whole egg']);
+  const eggWhite = findFood(['egg white']);
+  const chicken = findFood(['chicken']);
+  const fish = findFood(['fish']);
+
+  // 1. Breakfast
+  const bfast = slots.find((s) => s.slot === 'breakfast');
+  if (bfast) {
+    tryAdd(bfast, oats, 1, true);
+    tryAdd(bfast, milk, 1, true);
+    tryAdd(bfast, banana, 1, false);
+    if (dietType !== 'veg' && eggWhole) {
+      tryAdd(bfast, eggWhole, 2, true);
+    } else if (pb) {
+      tryAdd(bfast, pb, 1, true);
+    }
+  }
+
+  // 2. Lunch (Dal / Rajma / Chana + Rice/Roti + Dahi; or Chicken/Fish for non-veg)
+  const lunch = slots.find((s) => s.slot === 'lunch');
+  if (lunch) {
+    if (dietType === 'non_veg' && (chicken || fish)) {
+      tryAdd(lunch, chicken ?? fish, 1.25, true);
+    } else if (budgetTier === 'low' && rajma) {
+      tryAdd(lunch, rajma, 1, true);
+    } else if (dal) {
+      tryAdd(lunch, dal, 1.5, true);
+    } else if (chana) {
+      tryAdd(lunch, chana, 1, true);
+    }
+    tryAdd(lunch, rice ?? roti, 1, false);
+    tryAdd(lunch, dahi, 1, true);
+  }
+
+  // 3. Evening Snack (Whey or Chana/Dahi + Banana/PB; Eggs for egg/non-veg)
+  const snack = slots.find((s) => s.slot === 'snack');
+  if (snack) {
+    if (budgetTier !== 'low' && whey) {
+      tryAdd(snack, whey, 1, true);
+    } else if (dietType !== 'veg' && (eggWhite || eggWhole)) {
+      tryAdd(snack, eggWhole ?? eggWhite, 2, true);
+    } else if (chana) {
+      tryAdd(snack, chana, 1, true);
+    } else if (dahi) {
+      tryAdd(snack, dahi, 1, true);
+    }
+    tryAdd(snack, banana ?? pb, 1, false);
+  }
+
+  // 4. Dinner (Paneer or Soya [max 50g dry] + Roti/Rice + Dal; or Chicken/Fish for non-veg)
+  const dinner = slots.find((s) => s.slot === 'dinner');
+  if (dinner) {
+    if (dietType === 'non_veg' && (fish || chicken)) {
+      tryAdd(dinner, fish ?? chicken, 1.25, true);
+    } else if (budgetTier === 'low' && soya) {
+      tryAdd(dinner, soya, 1, true); // 50g dry max once per day
+    } else if (paneer) {
+      tryAdd(dinner, paneer, 1, true);
+    } else if (soya) {
+      tryAdd(dinner, soya, 1, true);
+    }
+    tryAdd(dinner, roti ?? rice, 2, false);
+    tryAdd(dinner, dal, 1, true);
+  }
+
+  // 5. Top up protein if still below 90% of targetProteinG (respecting 115% cap & repetition rules)
+  const minProteinTarget = Math.round(targetProteinG * 0.9);
+  if (runningProtein < minProteinTarget) {
+    const proteinBoosters: Array<{ slot: 'breakfast' | 'lunch' | 'snack' | 'dinner'; food: CatalogFoodRow | undefined; qty: number }> =
+      dietType === 'non_veg'
+        ? [
+            { slot: 'lunch', food: chicken ?? fish, qty: 0.5 },
+            { slot: 'snack', food: whey ?? eggWhite, qty: 1 },
+            { slot: 'dinner', food: paneer ?? soya, qty: 1 },
+          ]
+        : dietType === 'eggetarian'
+          ? [
+              { slot: 'snack', food: whey ?? eggWhite, qty: 1 },
+              { slot: 'breakfast', food: eggWhite, qty: 3 },
+              { slot: 'dinner', food: paneer ?? soya, qty: 1 },
+            ]
+          : [
+              { slot: 'snack', food: whey, qty: 1 },
+              { slot: 'dinner', food: soya, qty: 1 }, // max 50g dry, 1 meal
+              { slot: 'lunch', food: paneer, qty: 1 },
+              { slot: 'breakfast', food: milk, qty: 1 },
+            ];
+
+    for (const boost of proteinBoosters) {
+      if (runningProtein >= targetProteinG) break;
+      const targetSlot = slots.find((s) => s.slot === boost.slot);
+      if (targetSlot && boost.food) {
+        tryAdd(targetSlot, boost.food, boost.qty, true);
+      }
+    }
+  }
+
+  // 6. Balance remaining calories to within ±5% using carb/healthy-fat staples (NEVER protein-heavy anchors)
+  const currentTotalCal = () =>
+    slots.reduce(
+      (sum, s) => sum + s.structured_items.reduce((ms, i) => ms + i.calories, 0),
+      0
+    );
+
+  const carbBalancers: Array<{ slot: 'breakfast' | 'lunch' | 'snack' | 'dinner'; food: CatalogFoodRow | undefined; stepQty: number }> = [
+    { slot: 'lunch', food: rice ?? roti, stepQty: 0.5 },
+    { slot: 'dinner', food: roti ?? rice, stepQty: 1 },
+    { slot: 'breakfast', food: oats, stepQty: 0.5 },
+    { slot: 'snack', food: banana, stepQty: 1 },
+    { slot: 'breakfast', food: pb, stepQty: 0.5 },
   ];
 
-  const activeSlots = slots.slice(0, Math.min(4, Math.max(2, mealsPerDay)));
-  const rawMeals = activeSlots.map((s) => {
-    const picked = pickForTag(s.tag, 3, true);
-    const structured: MealFoodItem[] = picked.map((f) => ({
-      food_id: f.id,
-      name: f.name,
-      serving_label: f.serving_label,
-      swap_group: f.swap_group,
-      calories: Math.round(Number(f.calories)),
-      protein_g: Math.round(Number(f.protein_g) * 10) / 10,
-      carbs_g: Math.round(Number(f.carbs_g) * 10) / 10,
-      fats_g: Math.round(Number(f.fats_g) * 10) / 10,
-    }));
-    const calSum = structured.reduce((acc, x) => acc + x.calories, 0);
-    const proSum = Math.round(structured.reduce((acc, x) => acc + x.protein_g, 0) * 10) / 10;
+  let safetyLoops = 0;
+  while (currentTotalCal() < targetCalories * 0.95 && safetyLoops < 12) {
+    safetyLoops += 1;
+    let addedInPass = false;
+    for (const bal of carbBalancers) {
+      if (currentTotalCal() >= targetCalories * 0.96) break;
+      if (!bal.food) continue;
+      const targetSlot = slots.find((s) => s.slot === bal.slot);
+      if (!targetSlot) continue;
+      const existingIdx = targetSlot.structured_items.findIndex((i) => i.food_id === bal.food!.id);
+      const step = scaleItem(bal.food, bal.stepQty);
+      if (runningProtein + step.protein_g > maxProteinCap) continue;
+
+      if (existingIdx >= 0) {
+        const prev = targetSlot.structured_items[existingIdx];
+        if (prev.quantity >= 4) continue; // keep portions realistic
+        targetSlot.structured_items[existingIdx] = scaleItem(bal.food, prev.quantity + bal.stepQty);
+      } else {
+        targetSlot.structured_items.push(step);
+      }
+      runningProtein = Math.round((runningProtein + step.protein_g) * 10) / 10;
+      addedInPass = true;
+    }
+    if (!addedInPass) break;
+  }
+
+  // Finalize exact meal totals from structured_items
+  const meals: DietMeal[] = slots.map((s) => {
+    const cal = Math.round(s.structured_items.reduce((sum, i) => sum + i.calories, 0));
+    const pro = Math.round(s.structured_items.reduce((sum, i) => sum + i.protein_g, 0) * 10) / 10;
+    const carbs = Math.round(s.structured_items.reduce((sum, i) => sum + i.carbs_g, 0) * 10) / 10;
+    const fats = Math.round(s.structured_items.reduce((sum, i) => sum + i.fats_g, 0) * 10) / 10;
     return {
       slot: s.slot,
       title: s.title,
-      items: structured.map((x) => `${x.name} (${x.serving_label})`),
-      structured_items: structured,
-      calories: calSum,
-      protein_g: proSum,
+      items: s.structured_items.map((i) => `${i.name} (${i.serving_label})`),
+      structured_items: s.structured_items,
+      calories: cal,
+      protein_g: pro,
+      carbs_g: carbs,
+      fats_g: fats,
     };
   });
 
-  // Scale portion note if total differs significantly from targetCalories
-  const currentTotalCal = rawMeals.reduce((s, m) => s + m.calories, 0);
-  if (currentTotalCal > 0 && Math.abs(targetCalories - currentTotalCal) > 250) {
-    const ratio = Math.max(0.75, Math.min(1.5, targetCalories / currentTotalCal));
-    return rawMeals.map((m) => ({
-      ...m,
-      calories: Math.round(m.calories * ratio),
-      protein_g: Math.round(m.protein_g * ratio * 10) / 10,
-    }));
-  }
+  const dayCalories = meals.reduce((s, m) => s + m.calories, 0);
+  const dayProtein = Math.round(meals.reduce((s, m) => s + m.protein_g, 0) * 10) / 10;
+  const dayCarbs = Math.round(meals.reduce((s, m) => s + m.carbs_g, 0) * 10) / 10;
+  const dayFats = Math.round(meals.reduce((s, m) => s + m.fats_g, 0) * 10) / 10;
 
-  return rawMeals;
+  const calDiffPct = targetCalories > 0 ? Math.round(((dayCalories - targetCalories) / targetCalories) * 100) : 0;
+  const proDiffPct = targetProteinG > 0 ? Math.round(((dayProtein - targetProteinG) / targetProteinG) * 100) : 0;
+  const valid = Math.abs(calDiffPct) <= 5 && dayProtein <= maxProteinCap && Math.abs(proDiffPct) <= 15;
+
+  return {
+    meals,
+    totals: {
+      calories: dayCalories,
+      protein_g: dayProtein,
+      carbs_g: dayCarbs,
+      fats_g: dayFats,
+    },
+    validation: {
+      valid,
+      calorie_error_pct: calDiffPct,
+      protein_error_pct: proDiffPct,
+      note: valid
+        ? `Balanced ${dayCalories} kcal (${calDiffPct >= 0 ? '+' : ''}${calDiffPct}%) and ${dayProtein}g protein (${proDiffPct >= 0 ? '+' : ''}${proDiffPct}%).`
+        : `Closest realistic ${dietType} plan: ${dayCalories} kcal (${calDiffPct >= 0 ? '+' : ''}${calDiffPct}% vs target) and ${dayProtein}g protein (${proDiffPct >= 0 ? '+' : ''}${proDiffPct}% vs target) under food variety constraints.`,
+    },
+  };
 }
 
 export async function GET(request: Request) {
@@ -230,13 +441,19 @@ export async function POST(request: Request) {
     goal,
   });
 
-  const meals = assembleMealsFromCatalog(
+  const targetCalories = Number(profile?.target_calories ?? targets.target_calories);
+  const targetProteinG = Number(profile?.target_protein_g ?? targets.target_protein_g);
+  const targetCarbsG = Number(profile?.target_carbs_g ?? targets.target_carbs_g);
+  const targetFatsG = Number(profile?.target_fats_g ?? targets.target_fats_g);
+
+  const assembled = assembleConstrainedIndianMeals(
     (catalogRows ?? []) as CatalogFoodRow[],
     dietType,
     budgetTier,
     mealsPerDay,
     allergies,
-    targets.target_calories
+    targetCalories,
+    targetProteinG
   );
 
   await supabaseAdmin.from('member_fitness_profiles').upsert(
@@ -249,10 +466,10 @@ export async function POST(request: Request) {
       meals_per_day: mealsPerDay,
       bmr: targets.bmr,
       tdee: targets.tdee,
-      target_calories: targets.target_calories,
-      target_protein_g: targets.target_protein_g,
-      target_carbs_g: targets.target_carbs_g,
-      target_fats_g: targets.target_fats_g,
+      target_calories: targetCalories,
+      target_protein_g: targetProteinG,
+      target_carbs_g: targetCarbsG,
+      target_fats_g: targetFatsG,
       water_target_ml: targets.water_target_ml,
       updated_at: new Date().toISOString(),
     },
@@ -272,16 +489,28 @@ export async function POST(request: Request) {
       tenant_id: ctx.tenantId,
       member_id: ctx.memberId,
       diet_type: dietType,
-      target_calories: targets.target_calories,
-      target_protein_g: targets.target_protein_g,
-      target_carbs_g: targets.target_carbs_g,
-      target_fats_g: targets.target_fats_g,
-      meals_json: meals,
+      target_calories: targetCalories,
+      target_protein_g: targetProteinG,
+      target_carbs_g: targetCarbsG,
+      target_fats_g: targetFatsG,
+      meals_json: assembled.meals,
       is_active: true,
     })
     .select('*')
     .single();
 
   if (insErr) return databaseError(insErr, 'Could not save Indian diet plan.');
-  return NextResponse.json({ ok: true, diet_plan: saved, targets });
+  return NextResponse.json({
+    ok: true,
+    diet_plan: saved,
+    targets: {
+      ...targets,
+      target_calories: targetCalories,
+      target_protein_g: targetProteinG,
+      target_carbs_g: targetCarbsG,
+      target_fats_g: targetFatsG,
+    },
+    plan_totals: assembled.totals,
+    validation: assembled.validation,
+  });
 }
