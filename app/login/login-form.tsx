@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { writeSession, type GymSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { hardSignOut, isLoggedOutLanding } from '@/lib/logout';
-import { Dumbbell, Lock, ArrowRight, Phone, Eye, EyeOff, Building2, UserRound, LogOut } from 'lucide-react';
+import { Dumbbell, Lock, ArrowRight, Phone, Eye, EyeOff, Building2, UserRound, LogOut, Download } from 'lucide-react';
 import Link from 'next/link';
 
 function GoogleIcon() {
@@ -247,23 +247,41 @@ export function LoginForm() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center p-4">
-      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-8 shadow-sm relative">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center">
-            <Dumbbell className="w-5 h-5" />
+    <main className="relative min-h-screen overflow-hidden bg-[#060908] text-slate-100 flex flex-col justify-center items-center p-4 selection:bg-[#00FF66]/20 selection:text-[#00FF66]">
+      {/* Subtle ambient neon glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#00FF66]/10 blur-[120px]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-40 right-1/4 h-80 w-80 rounded-full bg-emerald-500/10 blur-[120px]"
+      />
+
+      <div className="relative z-10 w-full max-w-sm rounded-3xl border border-white/10 bg-white/[0.04] p-7 sm:p-8 shadow-2xl shadow-black/60 backdrop-blur-xl">
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#00FF66]/15 border border-[#00FF66]/30 text-[#00FF66] flex items-center justify-center shadow-[0_0_20px_rgba(0,255,102,0.15)]">
+              <Dumbbell className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-extrabold text-lg tracking-tight text-white">VYRONIQ</h1>
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-emerald-400/80">
+                Gym OS · Access Portal
+              </span>
+            </div>
           </div>
-          <div>
-            <h1 className="font-extrabold text-lg tracking-tight text-slate-900">Vyroniq Gym OS</h1>
-            <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400">Access Portal</span>
-          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00FF66]/25 bg-[#00FF66]/10 px-2.5 py-0.5 text-[10px] font-mono text-[#00FF66]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#00FF66] animate-pulse" />
+            LIVE
+          </span>
         </div>
 
         {isDualRole && portalChoice && (
           <div className="space-y-3">
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
-              <p className="text-sm font-semibold text-amber-900">You have both accounts</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-700">
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+              <p className="text-sm font-semibold text-amber-200">You have both accounts</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-300/80">
                 This number is registered as a gym owner and as a member. Pick where
                 you want to go.
               </p>
@@ -272,14 +290,14 @@ export function LoginForm() {
             <button
               type="button"
               onClick={() => void choosePortal(portalChoice.owner, 'owner')}
-              className="w-full flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-emerald-300 hover:bg-emerald-50/50 active:scale-[0.99]"
+              className="w-full flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-left transition hover:border-[#00FF66]/40 hover:bg-[#00FF66]/5 active:scale-[0.99]"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#00FF66]/15 text-[#00FF66]">
                 <Building2 className="h-5 w-5" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold text-slate-900">Continue to Owner Console</span>
-                <span className="block text-[11px] text-slate-500">
+                <span className="block text-sm font-bold text-white">Continue to Owner Console</span>
+                <span className="block text-[11px] text-slate-400">
                   Roster, hardware gate, store &amp; billing
                 </span>
               </span>
@@ -289,14 +307,14 @@ export function LoginForm() {
             <button
               type="button"
               onClick={() => void choosePortal(portalChoice.member, 'member')}
-              className="w-full flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 active:scale-[0.99]"
+              className="w-full flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-left transition hover:border-indigo-400/40 hover:bg-indigo-500/10 active:scale-[0.99]"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
                 <UserRound className="h-5 w-5" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold text-slate-900">Continue to Member App</span>
-                <span className="block text-[11px] text-slate-500">
+                <span className="block text-sm font-bold text-white">Continue to Member App</span>
+                <span className="block text-[11px] text-slate-400">
                   Your pass, workouts, streak &amp; store
                 </span>
               </span>
@@ -306,7 +324,7 @@ export function LoginForm() {
             <button
               type="button"
               onClick={() => setPortalChoice(null)}
-              className="w-full py-2 text-[11px] font-medium text-slate-400 hover:text-slate-600 transition"
+              className="w-full py-2 text-[11px] font-medium text-slate-400 hover:text-white transition"
             >
               Use a different account
             </button>
@@ -314,11 +332,11 @@ export function LoginForm() {
         )}
 
         {!isDualRole && loggedOut && (
-          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-            <LogOut className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5">
+            <LogOut className="mt-0.5 h-4 w-4 shrink-0 text-[#00FF66]" />
             <div>
-              <p className="text-xs font-semibold text-emerald-900">You have been signed out</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-emerald-700">
+              <p className="text-xs font-semibold text-emerald-200">You have been signed out</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-emerald-300/80">
                 Your session and saved tokens were cleared from this device.
               </p>
             </div>
@@ -326,18 +344,18 @@ export function LoginForm() {
         )}
 
         {errorMsg && (
-          <div className="mb-5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+          <div role="alert" className="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium">
             {errorMsg}
           </div>
         )}
 
         <form onSubmit={handleLogin} className={isDualRole ? 'hidden' : 'space-y-4'}>
           <div>
-            <label htmlFor="login-identifier" className="text-[10px] font-mono uppercase tracking-wider text-slate-500 block mb-1">
-              Username / Email / Mobile Number
+            <label htmlFor="login-identifier" className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+              Mobile Number / @Handle / Email
             </label>
             <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
               <input
                 id="login-identifier"
                 required
@@ -345,21 +363,18 @@ export function LoginForm() {
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="9569272339 · @rahul · rahul@email.com"
-                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-4 py-2.5 text-sm font-mono text-slate-900 focus:outline-none"
+                placeholder="9569272339 · @rahul · email"
+                className="w-full bg-black/40 border border-white/10 focus:border-[#00FF66]/70 focus:ring-2 focus:ring-[#00FF66]/15 rounded-xl pl-10 pr-4 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none transition"
               />
             </div>
-            <p className="mt-1 text-[10px] text-slate-400 font-mono">
-              Required for both members and gym staff.
-            </p>
           </div>
 
           <div>
-            <label htmlFor="login-secret" className="text-[10px] font-mono uppercase tracking-wider text-slate-500 block mb-1">
-              Password <span className="text-rose-500">*</span>
+            <label htmlFor="login-secret" className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+              Password <span className="text-[#00FF66]">*</span>
             </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
               <input
                 id="login-secret"
                 type={showSecret ? 'text' : 'password'}
@@ -369,13 +384,13 @@ export function LoginForm() {
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 placeholder="Your password"
-                className="w-full bg-white border border-slate-200 focus:border-emerald-500 rounded-xl pl-10 pr-11 py-2.5 text-sm font-mono text-slate-900 focus:outline-none"
+                className="w-full bg-black/40 border border-white/10 focus:border-[#00FF66]/70 focus:ring-2 focus:ring-[#00FF66]/15 rounded-xl pl-10 pr-11 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none transition"
               />
               <button
                 type="button"
                 onClick={() => setShowSecret((shown) => !shown)}
                 aria-label={showSecret ? 'Hide password' : 'Show password'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-400 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-400 hover:text-[#00FF66] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00FF66]/50 transition"
               >
                 {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -385,41 +400,53 @@ export function LoginForm() {
           <button
             type="submit"
             disabled={loading || googleBusy}
-            className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] disabled:opacity-50"
+            className="w-full py-3 bg-[#00FF66] hover:bg-[#1aff77] text-black font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(0,255,102,0.22)] active:scale-[0.99] disabled:opacity-50"
           >
             {loading ? 'Authenticating...' : 'Sign In'} <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
-        <p className="mt-3 text-right">
+        <div className="mt-3 flex items-center justify-between">
+          <Link
+            href="/member"
+            className="text-[11px] text-slate-400 hover:text-[#00FF66] font-mono transition"
+          >
+            Direct Pass →
+          </Link>
           <Link
             href="/forgot-password"
-            className="text-xs text-slate-500 hover:text-emerald-600 font-mono transition"
+            className="text-[11px] text-slate-400 hover:text-[#00FF66] font-mono transition"
           >
             Forgot password?
           </Link>
-        </p>
+        </div>
 
-        <div className="my-5 flex items-center gap-3 text-[10px] font-mono uppercase tracking-widest text-slate-400">
-          <span className="h-px flex-1 bg-slate-200" />
+        <div className="my-5 flex items-center gap-3 text-[10px] font-mono uppercase tracking-widest text-slate-500">
+          <span className="h-px flex-1 bg-white/10" />
           or continue with
-          <span className="h-px flex-1 bg-slate-200" />
+          <span className="h-px flex-1 bg-white/10" />
         </div>
 
         <button
           type="button"
           onClick={() => void signInWithGoogle()}
           disabled={loading || googleBusy}
-          className="w-full py-3 bg-white hover:bg-slate-50 text-slate-900 border border-slate-200 font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
+          className="w-full py-3 bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/10 font-semibold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
         >
           <GoogleIcon />
           {googleBusy ? 'Opening Google…' : 'Continue with Google'}
         </button>
 
-        <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-          <Link href="/member" className="text-xs text-slate-500 hover:text-emerald-600 font-mono transition">
-            Member without PIN? Open Direct Pass →
-          </Link>
+        <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span className="font-mono">VYRONIQ OS</span>
+          <a
+            href="/downloads/vyroniq-gym.apk"
+            download
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-[#00FF66]/40 hover:text-[#00FF66]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download App
+          </a>
         </div>
       </div>
     </main>

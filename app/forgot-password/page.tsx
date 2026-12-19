@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { ArrowRight, Lock, Mail, Phone, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Lock, Mail, Phone, UserRound } from 'lucide-react';
 import Link from 'next/link';
 
 const INPUT =
@@ -54,22 +54,22 @@ export default function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 mx-auto mb-4">
+      <main className="min-h-screen bg-[#060908] text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.04] p-8 text-center shadow-2xl backdrop-blur-xl">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#00FF66]/15 border border-[#00FF66]/30 text-[#00FF66] mx-auto mb-4">
             <Mail className="h-7 w-7" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Reset link sent</h1>
-          <p className="mt-2 text-sm text-slate-500">
+          <h1 className="text-xl font-bold text-white">Reset link sent</h1>
+          <p className="mt-2 text-sm text-slate-300">
             We sent a password-reset link to <strong>{sentTo}</strong>. Open it from the same device/browser you signed in with, then choose a new password.
           </p>
           <p className="mt-4 text-[11px] text-slate-400">
-            Didn't receive it? Check your spam folder, or ask the front desk to issue a temporary password.
+            Didn&apos;t receive it? Check your spam folder, or ask your gym front desk to issue a temporary password.
           </p>
           <button
             type="button"
             onClick={() => router.replace('/login')}
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#00FF66] px-5 py-2.5 text-sm font-bold text-black transition hover:bg-[#1aff77]"
           >
             Back to sign in <ArrowRight className="h-4 w-4" />
           </button>
@@ -79,19 +79,19 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-600 mx-auto mb-4">
+    <main className="min-h-screen bg-[#060908] text-slate-100 flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-3xl border border-white/10 bg-white/[0.04] p-8 text-center shadow-2xl backdrop-blur-xl">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#00FF66]/15 border border-[#00FF66]/30 text-[#00FF66] mx-auto mb-4">
           <Lock className="h-7 w-7" />
         </div>
-        <h1 className="text-xl font-bold text-slate-900">Forgot your password?</h1>
-        <p className="mt-2 text-sm text-slate-500">
-          Enter the email address on your gym account. We'll send a reset link.
+        <h1 className="text-xl font-bold text-white">Forgot your password?</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Enter the email address on your gym account to receive a reset link.
         </p>
 
         <form onSubmit={submit} className="mt-6 space-y-3">
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15">
-            <UserRound className="h-4 w-4 text-slate-400 shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 focus-within:border-[#00FF66]/70 focus-within:ring-2 focus-within:ring-[#00FF66]/15">
+            <UserRound className="h-4 w-4 text-slate-500 shrink-0" />
             <input
               id="forgot-email"
               type="email"
@@ -99,12 +99,12 @@ export default function ForgotPasswordPage() {
               onChange={(e) => setIdentifier(e.target.value)}
               placeholder="name@email.com"
               autoComplete="email"
-              className="w-full bg-transparent border-none outline-none text-sm text-slate-900 placeholder:text-slate-400"
+              className="w-full bg-transparent border-none outline-none text-sm text-white placeholder:text-slate-600"
             />
           </div>
 
           {error && (
-            <p role="alert" className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            <p role="alert" className="mt-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300">
               {error}
             </p>
           )}
@@ -112,23 +112,29 @@ export default function ForgotPasswordPage() {
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl transition disabled:opacity-50"
+            className="w-full py-3 bg-[#00FF66] hover:bg-[#1aff77] text-black font-bold text-sm rounded-xl transition disabled:opacity-50"
           >
             {busy ? 'Sending…' : 'Send reset link'}
           </button>
         </form>
 
-        <p className="mt-6 flex items-center gap-2 text-[11px] text-slate-400">
-          <Phone className="h-3 w-3 shrink-0" />
-          Signed in with your gym number instead? Ask the front desk to issue a
-          temporary password — you'll set your own at first sign-in.
-        </p>
-        <p className="mt-2 text-[11px] text-slate-400">
-          Already remember it?{' '}
-          <Link href="/login" className="text-emerald-600 hover:text-emerald-700 font-medium transition">
-            Sign in
-          </Link>
-        </p>
+        <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-left">
+          <p className="flex items-center gap-2 text-xs font-semibold text-white">
+            <Phone className="h-3.5 w-3.5 text-[#00FF66]" />
+            Sign in with Mobile Number?
+          </p>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+            Phone-only member accounts don&apos;t use email links. Ask your gym front desk to click <strong className="text-slate-200">Reset Password</strong> on your profile — they will share a one-time temporary password on WhatsApp.
+          </p>
+        </div>
+
+        <Link
+          href="/login"
+          className="mt-5 inline-flex items-center gap-1.5 text-xs font-mono text-slate-400 hover:text-[#00FF66] transition"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to sign in
+        </Link>
       </div>
     </main>
   );

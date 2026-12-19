@@ -150,6 +150,18 @@ function startStatefulStub() {
         return json(200, { ok: true, user_id: userId, password_must_change: false });
       }
 
+      if (fn === 'fn_staff_reset_owner_password') {
+        if (typeof params.p_temp_password !== 'string' || params.p_temp_password.length < 8) {
+          return json(400, { code: '22023', message: 'Password must be 8-72 characters.' });
+        }
+        const existing = db.gym_users.find(
+          (u) => u.tenant_id === params.p_tenant_id && u.role === 'owner'
+        );
+        if (!existing) return json(400, { code: 'P0002', message: 'Unknown gym' });
+        existing.password = params.p_temp_password;
+        return json(200, { ok: true, user_id: existing.id, password_must_change: true });
+      }
+
       if (fn === 'fn_staff_verify_password') {
         const match = db.gym_users.find(
           (u) => u.phone === params.p_identifier && u.password === params.p_password
@@ -364,7 +376,21 @@ async function main() {
     assert.equal(createTenantRes.status, 200, `Gym creation failed: ${JSON.stringify(createdTenantJson)}`);
     assert(createdTenantJson.ok && createdTenantJson.tenant_id, 'Gym creation must return tenant_id');
     const tenantId = createdTenantJson.tenant_id;
-    console.log('[PASS] Flow 1: Super Admin created gym + owner with 8+ char password');
+
+    // Reset existing owner credentials must succeed without duplicate gym_users insert
+    const resetRes = await fetch(`${baseUrl}/api/super-admin/tenants`, {
+      method: 'POST',
+      headers: { Cookie: `vyroniq_session=${saCookie}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'reset_owner_password',
+        tenant_id: tenantId,
+        new_password: 'ForgeOwner!2027',
+      }),
+    });
+    const resetJson = await resetRes.json();
+    assert.equal(resetRes.status, 200, `Reset credentials failed: ${JSON.stringify(resetJson)}`);
+    assert.equal(stub.db.gym_users.filter((u) => u.tenant_id === tenantId).length, 1, 'Reset must not insert duplicate gym_users row');
+    console.log('[PASS] Flow 1: Super Admin created gym + owner & reset credentials idempotently');
 
     // -------------------------------------------------------------------------
     // 2. Owner login + session + dashboard API routes
@@ -372,7 +398,7 @@ async function main() {
     const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: '9876500001', password: 'ForgeOwner!2026' }),
+      body: JSON.stringify({ identifier: '9876500001', password: 'ForgeOwner!2027' }),
     });
     const loginJson = await loginRes.json();
     assert.equal(loginRes.status, 200, `Owner login failed: ${JSON.stringify(loginJson)}`);

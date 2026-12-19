@@ -469,6 +469,7 @@ export default function SuperAdminPortal() {
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || 'Password reset failed.');
 
+      setNewOwnerPassword('');
       setModalNotice({ message: 'Owner password updated. Owner must change it on next sign-in.', kind: 'ok' });
     } catch (err: unknown) {
       setModalNotice({ message: err instanceof Error ? err.message : 'Error resetting PIN.', kind: 'bad' });
@@ -1519,7 +1520,9 @@ export default function SuperAdminPortal() {
                       </p>
                       <div className="flex gap-2">
                         <input
-                          type="text"
+                          type="password"
+                          minLength={8}
+                          placeholder="Min 8 characters"
                           value={newOwnerPassword}
                           onChange={(e) => setNewOwnerPassword(e.target.value)}
                           className="w-48 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-amber-500 focus:outline-none"

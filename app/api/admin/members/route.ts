@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { supabaseAdmin } from '@/lib/supabase';
 import { isUuid } from '@/lib/session';
 import { badRequest, databaseError, readJsonBody } from '@/lib/sqlstate';
@@ -14,12 +15,95 @@ function istDayStartIso(): string {
   return `${todayStr}T00:00:00+05:30`;
 }
 
+function istTodayParts(): { month: number; day: number; year: number } {
+  const todayStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const [y, m, d] = todayStr.split('-').map(Number);
+  return { year: y, month: m, day: d };
+}
+
+function generateTempPassword(length = 10): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const pick = (chars: string) => chars[crypto.randomInt(chars.length)];
+  const chars = [pick(upper), pick(lower), pick(digits)];
+  while (chars.length < length) {
+    chars.push(pick(all));
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function computeAgeFromDob(dobStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) return null;
+  const [y, m, d] = dobStr.split('-').map(Number);
+  const today = istTodayParts();
+  let age = today.year - y;
+  if (today.month < m || (today.month === m && today.day < d)) {
+    age -= 1;
+  }
+  return age >= 5 && age <= 120 ? age : null;
+}
+
+interface BirthdayEntry {
+  id: string;
+  full_name: string;
+  phone: string;
+  date_of_birth: string;
+  days_until: number;
+  photo_url?: string | null;
+}
+
+function computeBirthdays(rows: Array<Record<string, unknown>>): {
+  today: BirthdayEntry[];
+  upcoming: BirthdayEntry[];
+} {
+  const { year, month, day } = istTodayParts();
+  const todayMs = Date.UTC(year, month - 1, day);
+  const todayList: BirthdayEntry[] = [];
+  const upcomingList: BirthdayEntry[] = [];
+
+  for (const r of rows) {
+    const dob = typeof r.date_of_birth === 'string' ? r.date_of_birth.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) continue;
+    const [, m, d] = dob.split('-').map(Number);
+
+    let nextBdayMs = Date.UTC(year, m - 1, d);
+    if (nextBdayMs < todayMs) {
+      nextBdayMs = Date.UTC(year + 1, m - 1, d);
+    }
+    const diffDays = Math.round((nextBdayMs - todayMs) / 86_400_000);
+    if (diffDays < 0 || diffDays > 7) continue;
+
+    const entry: BirthdayEntry = {
+      id: String(r.id),
+      full_name: String(r.full_name ?? 'Member'),
+      phone: String(r.phone ?? ''),
+      date_of_birth: dob,
+      days_until: diffDays,
+      photo_url: typeof r.photo_url === 'string' ? r.photo_url : null,
+    };
+
+    if (diffDays === 0) todayList.push(entry);
+    else upcomingList.push(entry);
+  }
+
+  upcomingList.sort((a, b) => a.days_until - b.days_until);
+  return { today: todayList, upcoming: upcomingList };
+}
+
 /**
- * /api/admin/members — server-verified member roster, enrollment, and renewals.
- *
- *   GET   ?tenant_id=...&mode=options|full&include=plans,stats,tenant
- *   POST  { full_name, phone, email?, emergency_contact?, biometric_id?, plan_id?, amount_paid? }
- *   PATCH { member_id, action: 'renew' }
+ * /api/admin/members — server-verified member roster, enrollment, fee overrides,
+ * password resets, and renewals.
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -60,9 +144,13 @@ export async function GET(request: Request) {
   const { data: members, error: mErr } = await membersQuery;
   if (mErr) return databaseError(mErr, 'Could not load members.');
 
+  const memberRows = (members ?? []) as Array<Record<string, unknown>>;
+  const birthdays = computeBirthdays(memberRows);
+
   const result: Record<string, unknown> = {
     ok: true,
-    members: members ?? [],
+    members: memberRows,
+    birthdays,
   };
 
   if (includes.has('plans')) {
@@ -134,6 +222,33 @@ export async function POST(request: Request) {
       ? Number.parseInt(String(body.biometric_id), 10)
       : null;
 
+  const dobRaw = body.date_of_birth ? String(body.date_of_birth).trim() : '';
+  const dateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(dobRaw) ? dobRaw : null;
+
+  const manualAgeRaw =
+    body.age !== null && body.age !== undefined && String(body.age).trim() !== ''
+      ? Number.parseInt(String(body.age), 10)
+      : null;
+  const age =
+    dateOfBirth !== null
+      ? computeAgeFromDob(dateOfBirth) ?? manualAgeRaw
+      : manualAgeRaw !== null && manualAgeRaw >= 5 && manualAgeRaw <= 120
+        ? manualAgeRaw
+        : null;
+
+  const genderRaw = body.gender ? String(body.gender).trim().toLowerCase() : '';
+  const gender =
+    genderRaw === 'male' || genderRaw === 'female' || genderRaw === 'other' ? genderRaw : null;
+
+  const profession = body.profession ? String(body.profession).trim().slice(0, 80) : null;
+
+  const photoUrlRaw = body.photo_url ? String(body.photo_url).trim() : '';
+  const photoUrl = /^https:\/\/\S+$/i.test(photoUrlRaw) ? photoUrlRaw : null;
+
+  const aadhaarRaw = body.aadhaar_photo_url ? String(body.aadhaar_photo_url).trim() : '';
+  const aadhaarPath =
+    aadhaarRaw && aadhaarRaw.startsWith(`tenant_${tenantId}/kyc/`) ? aadhaarRaw : null;
+
   const planId = isUuid(body.plan_id) ? body.plan_id : null;
   let durationDays = 30;
   let defaultPrice = 0;
@@ -157,35 +272,102 @@ export async function POST(request: Request) {
     }
   }
 
+  const customFeeRaw =
+    body.custom_fee_amount !== null &&
+    body.custom_fee_amount !== undefined &&
+    String(body.custom_fee_amount).trim() !== ''
+      ? Number(body.custom_fee_amount)
+      : null;
+  const customFeeAmount =
+    customFeeRaw !== null && Number.isFinite(customFeeRaw) && customFeeRaw >= 0
+      ? customFeeRaw
+      : null;
+  const customPlanLabel = body.custom_plan_label
+    ? String(body.custom_plan_label).trim().slice(0, 80)
+    : null;
+
   const parsedAmount = Number(body.amount_paid);
-  const feeAmount = Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : defaultPrice;
+  const feeAmount =
+    Number.isFinite(parsedAmount) && parsedAmount >= 0
+      ? parsedAmount
+      : customFeeAmount ?? defaultPrice;
+
+  const rawTempPass = typeof body.temp_password === 'string' ? body.temp_password.trim() : '';
+  if (rawTempPass && (rawTempPass.length < 8 || rawTempPass.length > 72)) {
+    return badRequest('Temporary password must be 8-72 characters.');
+  }
+  const tempPassword = rawTempPass || generateTempPassword(10);
 
   const now = new Date();
   const endDate = new Date(now);
   endDate.setDate(endDate.getDate() + durationDays);
 
-  const { data: memberData, error: memberError } = await supabaseAdmin
+  const insertPayload: Record<string, unknown> = {
+    full_name: fullName,
+    phone,
+    email: emailRaw || null,
+    emergency_contact: emergencyRaw || null,
+    biometric_id: Number.isInteger(bioParsed) ? bioParsed : null,
+    plan_id: planId,
+    amount_paid: feeAmount,
+    membership_start: now.toISOString().split('T')[0],
+    membership_end: endDate.toISOString().split('T')[0],
+    status: 'active',
+    tenant_id: tenantId,
+    date_of_birth: dateOfBirth,
+    age,
+    gender,
+    profession: profession || null,
+    photo_url: photoUrl,
+    aadhaar_photo_url: aadhaarPath,
+    custom_fee_amount: customFeeAmount,
+    custom_plan_label: customPlanLabel || null,
+    password_setup_completed: false,
+  };
+
+  let { data: memberData, error: memberError } = await supabaseAdmin
     .from('members')
-    .insert([
-      {
-        full_name: fullName,
-        phone,
-        email: emailRaw || null,
-        emergency_contact: emergencyRaw || null,
-        biometric_id: Number.isInteger(bioParsed) ? bioParsed : null,
-        plan_id: planId,
-        amount_paid: feeAmount,
-        membership_start: now.toISOString().split('T')[0],
-        membership_end: endDate.toISOString().split('T')[0],
-        status: 'active',
-        tenant_id: tenantId,
-      },
-    ])
+    .insert([insertPayload])
     .select('*, plans(name)')
     .single();
 
+  // Graceful fallback if migration 0028 columns are not yet applied in DB
+  if (memberError && /column .* does not exist/i.test(memberError.message ?? '')) {
+    const legacyPayload = {
+      full_name: fullName,
+      phone,
+      email: emailRaw || null,
+      emergency_contact: emergencyRaw || null,
+      biometric_id: Number.isInteger(bioParsed) ? bioParsed : null,
+      plan_id: planId,
+      amount_paid: feeAmount,
+      membership_start: now.toISOString().split('T')[0],
+      membership_end: endDate.toISOString().split('T')[0],
+      status: 'active',
+      tenant_id: tenantId,
+    };
+    const retry = await supabaseAdmin
+      .from('members')
+      .insert([legacyPayload])
+      .select('*, plans(name)')
+      .single();
+    memberData = retry.data;
+    memberError = retry.error;
+  }
+
   if (memberError || !memberData) {
     return databaseError(memberError, 'The member could not be enrolled.');
+  }
+
+  // Provision hashed 8+ char temporary password in private.member_credentials
+  const { error: passErr } = await supabaseAdmin.rpc('fn_member_set_temp_password', {
+    p_tenant_id: tenantId,
+    p_member_id: memberData.id,
+    p_temp_password: tempPassword,
+  });
+
+  if (passErr) {
+    console.warn('[admin/members] temp password RPC warning:', passErr.message);
   }
 
   const invoicePayload = {
@@ -207,7 +389,12 @@ export async function POST(request: Request) {
   }
 
   return NextResponse.json(
-    { ok: true, member: memberData, invoice: invoiceData ?? null },
+    {
+      ok: true,
+      member: memberData,
+      invoice: invoiceData ?? null,
+      temp_password: passErr ? null : tempPassword,
+    },
     { status: 201 }
   );
 }
@@ -224,9 +411,11 @@ export async function PATCH(request: Request) {
   const memberId = body.member_id ?? body.memberId;
   if (!isUuid(memberId)) return badRequest('member_id must be a valid UUID.');
 
+  const action = String(body.action ?? 'renew').trim().toLowerCase();
+
   const { data: existing, error: findErr } = await supabaseAdmin
     .from('members')
-    .select('id, tenant_id, membership_end, amount_paid')
+    .select('id, tenant_id, membership_end, amount_paid, custom_fee_amount')
     .eq('id', memberId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
@@ -238,6 +427,68 @@ export async function PATCH(request: Request) {
     );
   }
 
+  // ---- Action: reset_password ----------------------------------------------
+  if (action === 'reset_password') {
+    const rawPass = typeof body.temp_password === 'string' ? body.temp_password.trim() : '';
+    if (rawPass && (rawPass.length < 8 || rawPass.length > 72)) {
+      return badRequest('Temporary password must be 8-72 characters.');
+    }
+    const tempPassword = rawPass || generateTempPassword(10);
+
+    const { error: resetErr } = await supabaseAdmin.rpc('fn_member_set_temp_password', {
+      p_tenant_id: tenantId,
+      p_member_id: memberId,
+      p_temp_password: tempPassword,
+    });
+
+    if (resetErr) {
+      return databaseError(resetErr, 'Could not reset member password.');
+    }
+
+    return NextResponse.json({
+      ok: true,
+      member_id: memberId,
+      temp_password: tempPassword,
+      password_must_change: true,
+    });
+  }
+
+  // ---- Action: update_fee --------------------------------------------------
+  if (action === 'update_fee') {
+    const feeVal =
+      body.custom_fee_amount !== null &&
+      body.custom_fee_amount !== undefined &&
+      String(body.custom_fee_amount).trim() !== ''
+        ? Number(body.custom_fee_amount)
+        : null;
+    if (feeVal !== null && (!Number.isFinite(feeVal) || feeVal < 0)) {
+      return badRequest('custom_fee_amount must be zero or greater.');
+    }
+
+    const label =
+      body.custom_plan_label !== undefined
+        ? String(body.custom_plan_label ?? '').trim().slice(0, 80) || null
+        : undefined;
+
+    const patch: Record<string, unknown> = {
+      custom_fee_amount: feeVal,
+      ...(feeVal !== null ? { amount_paid: feeVal } : {}),
+      ...(label !== undefined ? { custom_plan_label: label } : {}),
+    };
+
+    const { data: updated, error: updErr } = await supabaseAdmin
+      .from('members')
+      .update(patch)
+      .eq('id', memberId)
+      .eq('tenant_id', tenantId)
+      .select('*, plans(name)')
+      .single();
+
+    if (updErr) return databaseError(updErr, 'Could not update member fee.');
+    return NextResponse.json({ ok: true, member: updated });
+  }
+
+  // ---- Action: renew (default) ---------------------------------------------
   const currentEnd = existing.membership_end ? new Date(existing.membership_end) : new Date();
   const today = new Date();
   const baseDate = !Number.isNaN(currentEnd.getTime()) && currentEnd > today ? currentEnd : today;
@@ -253,7 +504,11 @@ export async function PATCH(request: Request) {
 
   if (updErr) return databaseError(updErr, 'Could not renew membership.');
 
-  const renewalAmount = Number(body.amount) > 0 ? Number(body.amount) : Number(existing.amount_paid) || 1500;
+  const renewalAmount =
+    Number(body.amount) > 0
+      ? Number(body.amount)
+      : Number(existing.custom_fee_amount ?? existing.amount_paid) || 1500;
+
   const { data: invoiceData } = await supabaseAdmin
     .from('invoices')
     .insert([

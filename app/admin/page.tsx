@@ -46,7 +46,15 @@ import {
 
   Utensils,
 
-  DollarSign
+  DollarSign,
+  Camera,
+  Upload,
+  Copy,
+  Check,
+  Cake,
+  KeyRound,
+  Image as ImageIcon,
+  Pencil
 } from 'lucide-react';
 import Link from 'next/link';
 import {
@@ -104,9 +112,26 @@ interface Member {
   freeze_start_date?: string | null;
   freeze_end_date?: string | null;
   total_freeze_days?: number | null;
+  date_of_birth?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  profession?: string | null;
+  photo_url?: string | null;
+  aadhaar_photo_url?: string | null;
+  custom_fee_amount?: number | null;
+  custom_plan_label?: string | null;
   plans?: {
     name: string;
   } | null;
+}
+
+interface BirthdayEntry {
+  id: string;
+  full_name: string;
+  phone: string;
+  date_of_birth: string;
+  days_until: number;
+  photo_url?: string | null;
 }
 
 interface GymSession {
@@ -286,6 +311,22 @@ export default function GymDashboard() {
   const [biometricId, setBiometricId] = useState('');
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [amountPaid, setAmountPaid] = useState('');
+  const [customPlanLabel, setCustomPlanLabel] = useState('');
+  const [dob, setDob] = useState('');
+  const [age, setAge] = useState('');
+  const [gender, setGender] = useState('');
+  const [profession, setProfession] = useState('');
+  const [tempPasswordInput, setTempPasswordInput] = useState('');
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [aadhaarPath, setAadhaarPath] = useState<string | null>(null);
+  const [aadhaarUploading, setAadhaarUploading] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [birthdays, setBirthdays] = useState<{ today: BirthdayEntry[]; upcoming: BirthdayEntry[] }>({
+    today: [],
+    upcoming: [],
+  });
   const [loading, setLoading] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
 
@@ -306,7 +347,20 @@ export default function GymDashboard() {
     name: string;
     phone: string;
     endDate: string;
+    tempPassword?: string | null;
   } | null>(null);
+  const [copiedTempPass, setCopiedTempPass] = useState(false);
+
+  // Member detail sheet extras (KYC signed URL, fee edit, password reset)
+  const [kycSignedUrl, setKycSignedUrl] = useState<string | null>(null);
+  const [kycLoading, setKycLoading] = useState(false);
+  const [feeEditOpen, setFeeEditOpen] = useState(false);
+  const [feeEditAmount, setFeeEditAmount] = useState('');
+  const [feeEditLabel, setFeeEditLabel] = useState('');
+  const [feeEditBusy, setFeeEditBusy] = useState(false);
+  const [resetPassBusy, setResetPassBusy] = useState(false);
+  const [resetPassResult, setResetPassResult] = useState<string | null>(null);
+  const [copiedResetPass, setCopiedResetPass] = useState(false);
 
   // ---- Desk UI state (presentation only; no business logic lives here) ------
   // The enrolment form lives in a right-side drawer so the dashboard stays an
@@ -480,9 +534,17 @@ export default function GymDashboard() {
         credentials: 'same-origin',
         cache: 'no-store',
       });
-      const json = (await res.json()) as { ok?: boolean; members?: Member[]; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        members?: Member[];
+        birthdays?: { today: BirthdayEntry[]; upcoming: BirthdayEntry[] };
+        error?: string;
+      };
       if (res.ok && json.ok && Array.isArray(json.members)) {
         setMembers(json.members);
+        if (json.birthdays) {
+          setBirthdays(json.birthdays);
+        }
       } else {
         console.error('Fetch error:', json.error ?? res.statusText);
       }
@@ -552,6 +614,190 @@ export default function GymDashboard() {
     return raw;
   }
 
+  function handleDobChange(value: string) {
+    setDob(value);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const [y, m, d] = value.split('-').map(Number);
+      const now = new Date();
+      let calc = now.getFullYear() - y;
+      const monthDiff = now.getMonth() + 1 - m;
+      if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < d)) {
+        calc -= 1;
+      }
+      if (calc >= 5 && calc <= 120) {
+        setAge(String(calc));
+      }
+    }
+  }
+
+  async function uploadMemberAsset(file: File, kind: 'photo' | 'aadhaar') {
+    if (!session?.tenantId) {
+      setEnrollError('No gym linked to this session.');
+      return;
+    }
+    if (kind === 'photo') setPhotoUploading(true);
+    else setAadhaarUploading(true);
+    setEnrollError(null);
+
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', kind);
+      if (session.tenantId) fd.append('tenant_id', session.tenantId);
+
+      const res = await fetch('/api/admin/members/upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        url?: string | null;
+        path?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setEnrollError(json.error ?? 'Could not upload image.');
+        return;
+      }
+      if (kind === 'photo' && json.url) {
+        setPhotoUrl(json.url);
+      } else if (kind === 'aadhaar' && json.path) {
+        setAadhaarPath(json.path);
+      }
+    } catch {
+      setEnrollError('Image upload failed. Please try again.');
+    } finally {
+      if (kind === 'photo') setPhotoUploading(false);
+      else setAadhaarUploading(false);
+    }
+  }
+
+  async function openWebcamCapture() {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setEnrollError('Camera not available on this device. Use Gallery Upload instead.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      setCameraStream(stream);
+      setCameraOpen(true);
+    } catch {
+      setEnrollError('Camera permission denied. Use Gallery Upload or allow camera access.');
+    }
+  }
+
+  function closeWebcamCapture() {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach((t) => t.stop());
+      setCameraStream(null);
+    }
+    setCameraOpen(false);
+  }
+
+  function openMemberDetail(member: Member) {
+    setViewTarget(member);
+    setKycSignedUrl(null);
+    setResetPassResult(null);
+    setCopiedResetPass(false);
+    setFeeEditOpen(false);
+    setFeeEditAmount(
+      String(member.custom_fee_amount ?? member.amount_paid ?? '')
+    );
+    setFeeEditLabel(member.custom_plan_label ?? '');
+  }
+
+  async function loadKycSignedUrl(path: string) {
+    setKycLoading(true);
+    try {
+      const params = new URLSearchParams({ path });
+      if (session?.tenantId) params.set('tenant_id', session.tenantId);
+      const res = await fetch(`/api/admin/members/upload?${params.toString()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const json = (await res.json()) as { ok?: boolean; signed_url?: string; error?: string };
+      if (res.ok && json.ok && json.signed_url) {
+        setKycSignedUrl(json.signed_url);
+      } else {
+        alert(json.error ?? 'Could not load Aadhaar KYC document.');
+      }
+    } catch {
+      alert('Could not load Aadhaar KYC document.');
+    } finally {
+      setKycLoading(false);
+    }
+  }
+
+  async function saveCustomFee(e: React.FormEvent) {
+    e.preventDefault();
+    if (!viewTarget) return;
+    setFeeEditBusy(true);
+    try {
+      const res = await fetch('/api/admin/members', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_fee',
+          tenant_id: session?.tenantId ?? null,
+          member_id: viewTarget.id,
+          custom_fee_amount: feeEditAmount.trim() === '' ? null : Number(feeEditAmount),
+          custom_plan_label: feeEditLabel.trim() || null,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; member?: Member; error?: string };
+      if (!res.ok || !json.ok || !json.member) {
+        alert(json.error ?? 'Could not update fee.');
+        return;
+      }
+      setViewTarget(json.member);
+      setFeeEditOpen(false);
+      void fetchMembers(session?.tenantId);
+    } catch {
+      alert('Could not update fee.');
+    } finally {
+      setFeeEditBusy(false);
+    }
+  }
+
+  async function resetMemberPassword(member: Member) {
+    setResetPassBusy(true);
+    setResetPassResult(null);
+    setCopiedResetPass(false);
+    try {
+      const res = await fetch('/api/admin/members', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reset_password',
+          tenant_id: session?.tenantId ?? null,
+          member_id: member.id,
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; temp_password?: string; error?: string };
+      if (!res.ok || !json.ok || !json.temp_password) {
+        alert(json.error ?? 'Could not reset password.');
+        return;
+      }
+      setResetPassResult(json.temp_password);
+    } catch {
+      alert('Could not reset password.');
+    } finally {
+      setResetPassBusy(false);
+    }
+  }
+
+  function sendBirthdayWish(entry: BirthdayEntry) {
+    const gymName = session?.tenantName || 'our gym';
+    const msg =
+      `Happy Birthday, ${entry.full_name}! 🎉🎂\n\n` +
+      `Wishing you a strong, healthy, and amazing year ahead from all of us at ${gymName}!\n\n` +
+      `See you on the floor soon 💪`;
+    window.open(waLink(entry.phone, msg), '_blank', 'noopener');
+  }
+
   async function addMember(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
@@ -576,6 +822,15 @@ export default function GymDashboard() {
           biometric_id: biometricId ? parseInt(biometricId, 10) : null,
           plan_id: selectedPlanId || null,
           amount_paid: feeAmount,
+          custom_fee_amount: feeAmount,
+          custom_plan_label: customPlanLabel.trim() || null,
+          date_of_birth: dob || null,
+          age: age ? parseInt(age, 10) : null,
+          gender: gender || null,
+          profession: profession.trim() || null,
+          photo_url: photoUrl,
+          aadhaar_photo_url: aadhaarPath,
+          temp_password: tempPasswordInput.trim() || undefined,
           payment_method: 'Cash/UPI',
         }),
       });
@@ -583,6 +838,7 @@ export default function GymDashboard() {
         ok?: boolean;
         error?: string;
         member?: Member;
+        temp_password?: string | null;
       };
 
       if (!res.ok || !json.ok || !json.member) {
@@ -597,6 +853,15 @@ export default function GymDashboard() {
       setEmail('');
       setEmergencyPhone('');
       setBiometricId('');
+      setCustomPlanLabel('');
+      setDob('');
+      setAge('');
+      setGender('');
+      setProfession('');
+      setTempPasswordInput('');
+      setPhotoUrl(null);
+      setAadhaarPath(null);
+      setCopiedTempPass(false);
 
       // When the enrolment began on a pipeline card, link the lead to the member
       // we just created and flip it to Converted. convertLead refuses a second
@@ -627,6 +892,7 @@ export default function GymDashboard() {
         name: memberData.full_name || name.trim(),
         phone: memberData.phone,
         endDate: memberData.membership_end,
+        tempPassword: json.temp_password ?? null,
       });
 
       void fetchMembers(session?.tenantId);
@@ -931,17 +1197,29 @@ export default function GymDashboard() {
   function sendOnboardingWelcome() {
     if (!welcomeInvite) return;
 
-    const origin = window.location.origin;
-    const message =
-      waMessages.welcome({
-        name: welcomeInvite.name,
-        gymName: session?.tenantName || 'our gym',
-        passUrl: `${origin}/member/dashboard`,
-        expiry: welcomeInvite.endDate,
-      }) +
-      `\n\nSign in at ${origin}/login with this number — the front desk shares your initial password, and you will set your own on first login.`;
+    const appBase = 'https://gym.glitchfiesta.in';
+    const loginUrl = `${appBase}/login`;
+    const apkUrl = `${appBase}/downloads/vyroniq-gym.apk`;
+    const gymName = session?.tenantName || 'our gym';
 
-    window.open(waLink(welcomeInvite.phone, message), '_blank', 'noopener');
+    const lines = [
+      `Hey ${welcomeInvite.name}! 👋`,
+      '',
+      `Welcome to ${gymName}! Your membership is active until ${welcomeInvite.endDate}. 🎉`,
+      '',
+      `🔗 Member Login: ${loginUrl}`,
+      `📱 Phone: ${welcomeInvite.phone}`,
+      welcomeInvite.tempPassword
+        ? `🔑 Temporary Password: ${welcomeInvite.tempPassword}`
+        : `🔑 Use your temporary password shared by the front desk`,
+      '(You will be asked to set your own permanent password on first login.)',
+      '',
+      `📲 Download Android App: ${apkUrl}`,
+      '',
+      'See you on the floor! 💪',
+    ];
+
+    window.open(waLink(welcomeInvite.phone, lines.join('\n')), '_blank', 'noopener');
     setWelcomeInvite(null);
   }
 
@@ -1947,6 +2225,86 @@ export default function GymDashboard() {
           </div>
         </section>
 
+        {/* Today's & Upcoming Birthdays (Next 7 Days) */}
+        <section
+          aria-label="Member Birthdays"
+          className="rounded-xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                <Cake className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-[13px] font-semibold text-ink">
+                  Today&apos;s Birthdays
+                </h2>
+                <p className="text-[11px] text-muted">
+                  Celebrate members today &amp; in the next 7 days
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full border border-line bg-wash px-2.5 py-0.5 text-[11px] font-medium text-ink-2">
+              {birthdays.today.length} today · {birthdays.upcoming.length} upcoming
+            </span>
+          </div>
+
+          {birthdays.today.length === 0 && birthdays.upcoming.length === 0 ? (
+            <p className="mt-3 text-[12px] text-faint">
+              No member birthdays in the next 7 days. Add Date of Birth when enrolling members to enable 1-click WhatsApp wishes.
+            </p>
+          ) : (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {birthdays.today.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-ink">
+                      🎂 {b.full_name}
+                    </p>
+                    <p className="text-[11px] text-amber-700 font-medium">
+                      Today · {b.phone}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendBirthdayWish(b)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700"
+                  >
+                    <Send className="h-3 w-3" />
+                    Wish
+                  </button>
+                </div>
+              ))}
+              {birthdays.upcoming.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-line bg-wash/40 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-medium text-ink">
+                      {b.full_name}
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      In {b.days_until} day{b.days_until === 1 ? '' : 's'} ({b.date_of_birth.slice(5)})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sendBirthdayWish(b)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-medium text-ink-2 transition hover:bg-wash hover:text-ink"
+                  >
+                    <Send className="h-3 w-3" />
+                    Wish
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Attendance — live occupancy and today's numbers side by side. */}
         <section className="grid gap-5 lg:grid-cols-2" aria-label="Attendance">
           {/* Attendance Live */}
@@ -2313,7 +2671,7 @@ export default function GymDashboard() {
                           <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
-                              onClick={() => setViewTarget(member)}
+                              onClick={() => openMemberDetail(member)}
                               className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-ink-2 transition hover:bg-wash hover:text-ink"
                             >
                               View
@@ -2362,7 +2720,7 @@ export default function GymDashboard() {
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setViewTarget(member)}
+                          onClick={() => openMemberDetail(member)}
                           className="rounded px-2 py-1 text-[11px] text-muted transition hover:bg-wash hover:text-ink"
                         >
                           View
@@ -2521,16 +2879,88 @@ export default function GymDashboard() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
-                      Fee Paid (₹)
+                      Fee Paid / Custom (₹)
                     </label>
                     <input
                       type="number"
+                      min="0"
                       value={amountPaid}
                       onChange={e => setAmountPaid(e.target.value)}
                       placeholder="0"
                       className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink placeholder:text-faint focus:border-brand focus:outline-none"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Custom Plan Label
+                    </label>
+                    <input
+                      value={customPlanLabel}
+                      onChange={e => setCustomPlanLabel(e.target.value)}
+                      placeholder="e.g. Student Discount"
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Date of Birth
+                    </label>
+                    <input
+                      type="date"
+                      value={dob}
+                      onChange={e => handleDobChange(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Age (auto or manual)
+                    </label>
+                    <input
+                      type="number"
+                      min="5"
+                      max="120"
+                      value={age}
+                      onChange={e => setAge(e.target.value)}
+                      placeholder="Age"
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Gender
+                    </label>
+                    <select
+                      value={gender}
+                      onChange={e => setGender(e.target.value)}
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="">Select</option>
+                      <option value="male">Male</option>
+                      <option value="female">Female</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Profession
+                    </label>
+                    <input
+                      value={profession}
+                      onChange={e => setProfession(e.target.value)}
+                      placeholder="e.g. Engineer, Student"
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted">
                       <Fingerprint className="h-3.5 w-3.5" />
@@ -2544,17 +2974,125 @@ export default function GymDashboard() {
                       className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink placeholder:text-faint focus:border-brand focus:outline-none"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
+                      Emergency Phone
+                    </label>
+                    <input
+                      value={emergencyPhone}
+                      onChange={e => setEmergencyPhone(e.target.value)}
+                      placeholder="Optional"
+                      inputMode="numeric"
+                      className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+                    />
+                  </div>
                 </div>
+
+                {/* Member Profile Photo — Camera Capture + Gallery Upload */}
+                <div className="rounded-lg border border-line bg-wash/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      Member Profile Photo
+                    </span>
+                    {photoUrl && (
+                      <span className="text-[10px] font-semibold text-emerald-600">Uploaded ✓</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={photoUploading}
+                      onClick={() => void openWebcamCapture()}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2 text-[11px] font-medium text-ink-2 transition hover:bg-wash"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      Live Camera
+                    </button>
+                    <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2 text-[11px] font-medium text-ink-2 transition hover:bg-wash">
+                      <Upload className="h-3.5 w-3.5" />
+                      {photoUploading ? 'Uploading…' : 'Gallery Upload'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void uploadMemberAsset(f, 'photo');
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {photoUrl && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <img
+                        src={photoUrl}
+                        alt="Member preview"
+                        className="h-10 w-10 rounded-full object-cover border border-line"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPhotoUrl(null)}
+                        className="text-[11px] text-rose-600 hover:underline"
+                      >
+                        Remove photo
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional Aadhaar KYC Photo */}
+                <div className="rounded-lg border border-line bg-wash/40 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      Aadhaar Photo — Optional (KYC)
+                    </span>
+                    {aadhaarPath && (
+                      <span className="text-[10px] font-semibold text-emerald-600">Stored Privately ✓</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2 text-[11px] font-medium text-ink-2 transition hover:bg-wash">
+                      <Camera className="h-3.5 w-3.5" />
+                      Camera (KYC)
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void uploadMemberAsset(f, 'aadhaar');
+                        }}
+                      />
+                    </label>
+                    <label className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-line bg-white px-2.5 py-2 text-[11px] font-medium text-ink-2 transition hover:bg-wash">
+                      <Upload className="h-3.5 w-3.5" />
+                      {aadhaarUploading ? 'Uploading…' : 'Gallery (KYC)'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void uploadMemberAsset(f, 'aadhaar');
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-[10px] uppercase tracking-wider text-muted">
-                    Emergency Phone
+                    Initial Temp Password (optional, 8+ chars)
                   </label>
                   <input
-                    value={emergencyPhone}
-                    onChange={e => setEmergencyPhone(e.target.value)}
-                    placeholder="Optional"
-                    inputMode="numeric"
-                    className="w-full rounded-lg border border-line bg-white px-3 py-2 text-sm tabular-nums text-ink placeholder:text-faint focus:border-brand focus:outline-none"
+                    type="text"
+                    minLength={8}
+                    maxLength={72}
+                    value={tempPasswordInput}
+                    onChange={e => setTempPasswordInput(e.target.value)}
+                    placeholder="Auto-generated secure 10-char password if blank"
+                    className="w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-xs text-ink placeholder:text-faint focus:border-brand focus:outline-none"
                   />
                 </div>
 
@@ -2584,11 +3122,33 @@ export default function GymDashboard() {
 
               {welcomeInvite && (
                 <div className="mt-4 flex flex-col gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-3">
-                  <p className="text-[11px] leading-relaxed text-emerald-700">
-                    <strong>{welcomeInvite.name}</strong> is enrolled. Send the
-                    WhatsApp welcome now — it carries the portal link, pass
-                    instructions and the membership expiry.
+                  <p className="text-[11px] leading-relaxed text-emerald-800">
+                    <strong>{welcomeInvite.name}</strong> is enrolled until{' '}
+                    <strong>{welcomeInvite.endDate}</strong>.
                   </p>
+                  {welcomeInvite.tempPassword && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] uppercase tracking-wider text-muted">
+                          One-time Temp Password
+                        </p>
+                        <p className="font-mono text-xs font-semibold text-ink select-all">
+                          {welcomeInvite.tempPassword}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(welcomeInvite.tempPassword ?? '');
+                          setCopiedTempPass(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] font-medium text-ink-2 hover:bg-wash"
+                      >
+                        {copiedTempPass ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                        {copiedTempPass ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="button"
@@ -2596,7 +3156,7 @@ export default function GymDashboard() {
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand py-2 text-[11px] font-semibold uppercase tracking-wider text-white transition hover:bg-emerald-500"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      Send welcome
+                      Send via WhatsApp
                     </button>
                     <button
                       type="button"
@@ -2628,9 +3188,17 @@ export default function GymDashboard() {
             className="relative w-full max-w-md overflow-hidden rounded-lg border border-line bg-white shadow-xl shadow-[#0F172A]/10"
           >
             <div className="flex items-center gap-3 border-b border-line px-4 py-3.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-wash text-[11px] font-semibold text-ink-2">
-                {initialsOf(viewTarget.full_name)}
-              </span>
+              {viewTarget.photo_url ? (
+                <img
+                  src={viewTarget.photo_url}
+                  alt={viewTarget.full_name}
+                  className="h-10 w-10 shrink-0 rounded-full border border-line object-cover"
+                />
+              ) : (
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-wash text-[11px] font-semibold text-ink-2">
+                  {initialsOf(viewTarget.full_name)}
+                </span>
+              )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-ink">
                   {viewTarget.full_name}
@@ -2729,7 +3297,7 @@ export default function GymDashboard() {
                   {viewTarget.rfid_card || 'Not linked'}
                 </p>
               </div>
-              <div className="col-span-2 bg-white px-4 py-2.5">
+              <div className="bg-white px-4 py-2.5">
                 <p className="text-[10px] uppercase tracking-wider text-muted">
                   Emergency contact
                 </p>
@@ -2737,9 +3305,155 @@ export default function GymDashboard() {
                   {viewTarget.emergency_contact || '—'}
                 </p>
               </div>
+              <div className="bg-white px-4 py-2.5">
+                <p className="text-[10px] uppercase tracking-wider text-muted">
+                  DOB / Age / Gender
+                </p>
+                <p className="text-xs text-ink-2">
+                  {viewTarget.date_of_birth || '—'}
+                  {viewTarget.age ? ` (${viewTarget.age}y)` : ''}
+                  {viewTarget.gender ? ` · ${viewTarget.gender}` : ''}
+                </p>
+              </div>
+              <div className="col-span-2 bg-white px-4 py-2.5">
+                <p className="text-[10px] uppercase tracking-wider text-muted">
+                  Profession / Custom Label
+                </p>
+                <p className="truncate text-xs text-ink-2">
+                  {viewTarget.profession || '—'}
+                  {viewTarget.custom_plan_label ? ` · ${viewTarget.custom_plan_label}` : ''}
+                </p>
+              </div>
             </div>
 
+            {viewTarget.aadhaar_photo_url && (
+              <div className="border-t border-line bg-wash/30 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-2">
+                    <ImageIcon className="h-3.5 w-3.5 text-muted" />
+                    Aadhaar KYC Document (Private)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={kycLoading}
+                    onClick={() => void loadKycSignedUrl(viewTarget.aadhaar_photo_url!)}
+                    className="rounded-md border border-line bg-white px-2.5 py-1 text-[11px] font-medium text-ink-2 hover:bg-wash"
+                  >
+                    {kycLoading ? 'Loading…' : kycSignedUrl ? 'Refresh Link' : 'View Signed KYC'}
+                  </button>
+                </div>
+                {kycSignedUrl && (
+                  <div className="mt-2">
+                    <img
+                      src={kycSignedUrl}
+                      alt="Aadhaar KYC"
+                      className="max-h-36 rounded-lg border border-line bg-white object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {feeEditOpen && (
+              <form onSubmit={saveCustomFee} className="space-y-2 border-t border-line bg-wash/30 px-4 py-3">
+                <p className="text-[11px] font-semibold text-ink">Adjust Custom Fee</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    value={feeEditAmount}
+                    onChange={(e) => setFeeEditAmount(e.target.value)}
+                    placeholder="Fee ₹"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <input
+                    value={feeEditLabel}
+                    onChange={(e) => setFeeEditLabel(e.target.value)}
+                    placeholder="Label (e.g. Student)"
+                    className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs text-ink"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={feeEditBusy}
+                    className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white"
+                  >
+                    {feeEditBusy ? 'Saving…' : 'Save Fee'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeeEditOpen(false)}
+                    className="px-2 py-1.5 text-[11px] text-muted"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {resetPassResult && (
+              <div className="space-y-2 border-t border-emerald-200 bg-emerald-50 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-emerald-700">
+                      New Temporary Password
+                    </p>
+                    <p className="select-all font-mono text-xs font-bold text-ink">
+                      {resetPassResult}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(resetPassResult);
+                        setCopiedResetPass(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-2 py-1 text-[11px] font-medium text-ink-2"
+                    >
+                      {copiedResetPass ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                      {copiedResetPass ? 'Copied' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const msg =
+                          `Hi ${viewTarget.full_name}, your Vyroniq gym password has been reset.\n\n` +
+                          `🔗 Login: https://gym.glitchfiesta.in/login\n` +
+                          `📱 Phone: ${viewTarget.phone}\n` +
+                          `🔑 Temp Password: ${resetPassResult}\n\n` +
+                          `You will set your own permanent password on login.`;
+                        window.open(waLink(viewTarget.phone, msg), '_blank', 'noopener');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white"
+                    >
+                      <Send className="h-3 w-3" />
+                      WhatsApp
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setFeeEditOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11px] text-ink-2 transition hover:bg-wash hover:text-ink"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Fee
+              </button>
+              <button
+                type="button"
+                disabled={resetPassBusy}
+                onClick={() => void resetMemberPassword(viewTarget)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-[11px] text-ink-2 transition hover:bg-wash hover:text-ink disabled:opacity-50"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {resetPassBusy ? 'Resetting…' : 'Reset Password'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2792,6 +3506,72 @@ export default function GymDashboard() {
       )}
 
       {/* Member picker for the Link Biometric / Extend Membership actions. */}
+      {cameraOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-line bg-white p-4 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-ink">Live Camera Capture</h3>
+              <button
+                type="button"
+                onClick={closeWebcamCapture}
+                className="rounded-lg p-1 text-muted hover:bg-wash"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <video
+              autoPlay
+              playsInline
+              muted
+              ref={(el) => {
+                if (el && cameraStream && el.srcObject !== cameraStream) {
+                  el.srcObject = cameraStream;
+                }
+              }}
+              className="w-full rounded-lg bg-black aspect-[4/3] object-cover"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const video = document.querySelector('video');
+                  if (!video) return;
+                  const canvas = document.createElement('canvas');
+                  canvas.width = video.videoWidth || 640;
+                  canvas.height = video.videoHeight || 480;
+                  const ctx = canvas.getContext('2d');
+                  if (ctx) {
+                    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                    canvas.toBlob(
+                      (blob) => {
+                        if (blob) {
+                          const file = new File([blob], `member-photo-${Date.now()}.jpg`, {
+                            type: 'image/jpeg',
+                          });
+                          closeWebcamCapture();
+                          void uploadMemberAsset(file, 'photo');
+                        }
+                      },
+                      'image/jpeg',
+                      0.9
+                    );
+                  }
+                }}
+                className="flex-1 rounded-lg bg-brand py-2 text-xs font-semibold text-white hover:bg-emerald-600"
+              >
+                Capture Photo
+              </button>
+              <button
+                type="button"
+                onClick={closeWebcamCapture}
+                className="rounded-lg border border-line px-4 py-2 text-xs text-ink-2"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {pickerMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div

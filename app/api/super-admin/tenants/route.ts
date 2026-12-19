@@ -439,32 +439,23 @@ export async function POST(request: Request) {
 
   // Action: reset_owner_password
   if (action === 'reset_owner_password') {
-    const tenantId = String(payload.tenant_id ?? '');
+    const tenantId = String(payload.tenant_id ?? '').trim();
     const newPassword = String(payload.new_password ?? '').trim();
     if (!tenantId) return badRequest('tenant_id is required');
-    if (newPassword.length < 8) {
-      return badRequest('new_password must be at least 8 characters.');
+    if (newPassword.length < 8 || newPassword.length > 72) {
+      return badRequest('new_password must be 8-72 characters.');
     }
 
-    const { data: tenant } = await supabaseAdmin
-      .from('tenants')
-      .select('phone, owner_name')
-      .eq('id', tenantId)
-      .single();
+    const { error: resetErr } = await supabaseAdmin.rpc('fn_staff_reset_owner_password', {
+      p_tenant_id: tenantId,
+      p_temp_password: newPassword,
+    });
 
-    if (tenant?.phone && tenant?.owner_name) {
-      const { error: provErr } = await supabaseAdmin.rpc('fn_staff_provision_owner', {
-        p_tenant_id: tenantId,
-        p_phone: tenant.phone,
-        p_full_name: tenant.owner_name,
-        p_temp_password: newPassword,
-      });
-      if (provErr) {
-        return NextResponse.json(
-          { ok: false, error: provErr.message || 'Owner password update failed.' },
-          { status: 400 }
-        );
-      }
+    if (resetErr) {
+      return NextResponse.json(
+        { ok: false, error: resetErr.message || 'Owner password update failed.' },
+        { status: resetErr.code === 'PGRST202' ? 503 : 400 }
+      );
     }
 
     return NextResponse.json({
