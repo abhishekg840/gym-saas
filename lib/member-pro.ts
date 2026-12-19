@@ -47,9 +47,12 @@ export async function resolveMemberContext(
   return { ok: true, tenantId: scope.tenantId, memberId };
 }
 
+export type MemberProState = 'active' | 'pending' | 'failed' | 'expired' | 'none';
+
 export interface MemberProStatus {
   active: boolean;
-  status: 'active' | 'expired' | 'pending' | 'none';
+  state: MemberProState;
+  status: MemberProState;
   expires_at: string | null;
   days_remaining: number | null;
   price_inr: number;
@@ -61,6 +64,7 @@ export async function getMemberProStatus(
 ): Promise<MemberProStatus> {
   const nowIso = new Date().toISOString();
 
+  // Precedence rule: an active subscription (expires_at > now()) ALWAYS overrides pending/failed/expired.
   const { data: activeSub } = await supabaseAdmin
     .from('member_pro_subscriptions')
     .select('id, status, expires_at')
@@ -77,6 +81,7 @@ export async function getMemberProStatus(
     const daysRemaining = Math.max(0, Math.ceil(ms / 86_400_000));
     return {
       active: true,
+      state: 'active',
       status: 'active',
       expires_at: activeSub.expires_at,
       days_remaining: daysRemaining,
@@ -96,6 +101,7 @@ export async function getMemberProStatus(
   if (latestSub?.status === 'pending') {
     return {
       active: false,
+      state: 'pending',
       status: 'pending',
       expires_at: latestSub.expires_at ?? null,
       days_remaining: null,
@@ -103,9 +109,22 @@ export async function getMemberProStatus(
     };
   }
 
+  if (latestSub?.status === 'cancelled') {
+    return {
+      active: false,
+      state: 'failed',
+      status: 'failed',
+      expires_at: latestSub.expires_at ?? null,
+      days_remaining: null,
+      price_inr: MEMBER_PRO_PRICE_INR,
+    };
+  }
+
+  const fallbackState: MemberProState = latestSub ? 'expired' : 'none';
   return {
     active: false,
-    status: latestSub ? 'expired' : 'none',
+    state: fallbackState,
+    status: fallbackState,
     expires_at: latestSub?.expires_at ?? null,
     days_remaining: null,
     price_inr: MEMBER_PRO_PRICE_INR,

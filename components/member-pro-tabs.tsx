@@ -17,7 +17,8 @@ import { openCashfreeCheckout, type CashfreeMode } from '@/lib/cashfree';
 
 interface ProStatus {
   active: boolean;
-  status: 'active' | 'expired' | 'pending' | 'none';
+  state?: 'active' | 'pending' | 'failed' | 'expired' | 'none';
+  status: 'active' | 'pending' | 'failed' | 'expired' | 'none';
   expires_at: string | null;
   days_remaining: number | null;
   price_inr: number;
@@ -148,6 +149,7 @@ export default function MemberProPanel({
 }: MemberProPanelProps) {
   const [pro, setPro] = useState<ProStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   // Workout state
@@ -193,29 +195,39 @@ export default function MemberProPanel({
 
   const loadProData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
       const statusRes = await fetch(`/api/member/pro/status${scopeQuery}`, {
         credentials: 'same-origin',
         cache: 'no-store',
+        signal: controller.signal,
       });
-      const statusJson = (await statusRes.json()) as ProStatus & { ok?: boolean };
-      if (statusRes.ok && statusJson.ok) {
-        setPro(statusJson);
+      const statusJson = (await statusRes.json().catch(() => null)) as
+        | (ProStatus & { ok?: boolean; error?: string })
+        | null;
+      if (!statusRes.ok || !statusJson?.ok) {
+        setLoadError(statusJson?.error ?? 'Could not verify Pro status.');
+        return;
       }
+      setPro(statusJson);
 
-      if (statusRes.ok && statusJson.active) {
+      if (statusJson.active) {
         if (mode === 'workout') {
           const [planRes, logsRes] = await Promise.all([
             fetch(`/api/member/pro/workout/generate${scopeQuery}`, {
               credentials: 'same-origin',
               cache: 'no-store',
+              signal: controller.signal,
             }),
             fetch(`/api/member/pro/workout/logs${scopeQuery}`, {
               credentials: 'same-origin',
               cache: 'no-store',
+              signal: controller.signal,
             }),
           ]);
-          const planJson = (await planRes.json()) as {
+          const planJson = (await planRes.json().catch(() => null)) as {
             ok?: boolean;
             plan?: WorkoutPlanRow | null;
             profile?: {
@@ -225,51 +237,64 @@ export default function MemberProPanel({
               experience?: string | null;
               days_per_week?: number | null;
             } | null;
-          };
-          if (planRes.ok && planJson.ok) {
-            setWorkoutPlan(planJson.plan ?? null);
-            if (!planJson.plan) setShowProfileForm(true);
-            if (planJson.profile) {
-              if (planJson.profile.weight_kg) setWeightKg(String(planJson.profile.weight_kg));
-              if (planJson.profile.height_cm) setHeightCm(String(planJson.profile.height_cm));
-              if (planJson.profile.goal) setGoal(planJson.profile.goal);
-              if (planJson.profile.experience) setExperience(planJson.profile.experience);
-              if (planJson.profile.days_per_week) setDaysPerWeek(String(planJson.profile.days_per_week));
-            }
+            error?: string;
+          } | null;
+          if (!planRes.ok || !planJson?.ok) {
+            setLoadError(planJson?.error ?? 'Could not load workout routine.');
+            return;
           }
-          const logsJson = (await logsRes.json()) as {
+          setWorkoutPlan(planJson.plan ?? null);
+          if (!planJson.plan) setShowProfileForm(true);
+          if (planJson.profile) {
+            if (planJson.profile.weight_kg) setWeightKg(String(planJson.profile.weight_kg));
+            if (planJson.profile.height_cm) setHeightCm(String(planJson.profile.height_cm));
+            if (planJson.profile.goal) setGoal(planJson.profile.goal);
+            if (planJson.profile.experience) setExperience(planJson.profile.experience);
+            if (planJson.profile.days_per_week) setDaysPerWeek(String(planJson.profile.days_per_week));
+          }
+
+          const logsJson = (await logsRes.json().catch(() => null)) as {
             ok?: boolean;
             exercise_history?: Record<string, ExerciseHistoryEntry>;
-          };
-          if (logsRes.ok && logsJson.ok && logsJson.exercise_history) {
+          } | null;
+          if (logsRes.ok && logsJson?.ok && logsJson.exercise_history) {
             setHistoryMap(logsJson.exercise_history);
           }
         } else {
           const nutRes = await fetch(`/api/member/pro/nutrition${scopeQuery}`, {
             credentials: 'same-origin',
             cache: 'no-store',
+            signal: controller.signal,
           });
-          const nutJson = (await nutRes.json()) as {
+          const nutJson = (await nutRes.json().catch(() => null)) as {
             ok?: boolean;
             logs?: NutritionLogRow[];
             totals?: { calories: number; protein_g: number; carbs_g: number; fats_g: number };
             diet_plan?: DietPlanRow | null;
             catalog?: IndianFoodItem[];
-          };
-          if (nutRes.ok && nutJson.ok) {
-            setNutritionLogs(nutJson.logs ?? []);
-            if (nutJson.totals) setTotals(nutJson.totals);
-            if (nutJson.diet_plan) {
-              setDietPlan(nutJson.diet_plan);
-              setDietType(nutJson.diet_plan.diet_type);
-            }
-            if (nutJson.catalog) setCatalog(nutJson.catalog);
+            error?: string;
+          } | null;
+          if (!nutRes.ok || !nutJson?.ok) {
+            setLoadError(nutJson?.error ?? 'Could not load Diet & Macros.');
+            return;
           }
+          setNutritionLogs(nutJson.logs ?? []);
+          if (nutJson.totals) setTotals(nutJson.totals);
+          if (nutJson.diet_plan) {
+            setDietPlan(nutJson.diet_plan);
+            setDietType(nutJson.diet_plan.diet_type);
+          }
+          if (nutJson.catalog) setCatalog(nutJson.catalog);
         }
       }
-    } catch {
-      // keep silent UI fallback
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Request timed out. Please try again.'
+          : 'Network error while loading Pro features.';
+      setLoadError(msg);
     } finally {
+      clearTimeout(timeout);
       setLoading(false);
     }
   }, [mode, scopeQuery]);
@@ -660,8 +685,26 @@ export default function MemberProPanel({
     );
   }
 
+  if (loadError) {
+    return (
+      <section className={`${CARD} p-5 text-center space-y-3`}>
+        <p className="text-xs font-medium text-rose-400">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => void loadProData()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#181B1F] px-4 py-2 text-xs font-semibold text-[#F5F7FA] hover:bg-white/[0.08]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Retry
+        </button>
+      </section>
+    );
+  }
+
+  const canonicalState = pro?.state ?? pro?.status ?? 'none';
+
   // ---- Editorial Dark Pro Paywall Card (WHOOP / Apple Fitness style) -------
-  if (!pro?.active) {
+  if (!pro?.active || canonicalState !== 'active') {
     return (
       <section className={`${CARD} p-5 space-y-5`}>
         <div>
@@ -703,7 +746,7 @@ export default function MemberProPanel({
           {checkoutBusy ? 'Starting checkout…' : 'Activate Pro · ₹49/mo'}
         </button>
 
-        {pro?.status === 'pending' && (
+        {canonicalState === 'pending' && (
           <p className="text-center text-xs font-medium text-amber-400">
             Payment pending confirmation. Tap refresh once paid.
           </p>
@@ -1164,18 +1207,18 @@ export default function MemberProPanel({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {filteredCatalog.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   disabled={loggingFood}
                   onClick={() => void handleQuickAddFood(item)}
-                  className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#181B1F] px-2.5 py-2 text-left transition hover:bg-white/[0.08] disabled:opacity-50"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#181B1F] px-3 py-2 text-left transition hover:bg-white/[0.08] disabled:opacity-50"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-[#F5F7FA]">{item.name}</p>
-                    <p className="text-[10px] tabular-nums text-[#8A94A6]">
+                    <p className="truncate text-[10px] tabular-nums text-[#8A94A6]">
                       {item.quantity_label} · {item.calories} kcal · {item.protein_g}g P
                     </p>
                   </div>

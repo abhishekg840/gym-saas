@@ -18,22 +18,20 @@ import {
  * does is show the member which credential is on their card.
  */
 
-const CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
+const CARD = 'rounded-2xl border border-white/[0.07] bg-[#121417]';
 
 /** The `?` affordance, shared by both rows. */
 function Hint() {
   return (
     <span className="group relative inline-flex">
       <HelpCircle
-        className="h-3.5 w-3.5 text-slate-300"
+        className="h-3.5 w-3.5 text-[#8A94A6]"
         aria-label={HARDWARE_IDENTITY_HINT}
         role="img"
       />
-      {/* CSS-only tooltip: no JS state, and it stays inside the card on mobile
-          because the text is absolutely positioned against the icon. */}
       <span
         role="tooltip"
-        className="pointer-events-none absolute bottom-full right-0 z-20 mb-2 w-56 rounded-lg border border-slate-200 bg-slate-900 px-2.5 py-2 text-[10px] font-medium leading-relaxed text-white opacity-0 shadow-lg transition group-hover:opacity-100"
+        className="pointer-events-none absolute bottom-full right-0 z-20 mb-2 w-56 rounded-lg border border-white/[0.1] bg-[#181B1F] px-2.5 py-2 text-[10px] font-medium leading-relaxed text-[#F5F7FA] opacity-0 shadow-lg transition group-hover:opacity-100"
       >
         {HARDWARE_IDENTITY_HINT}
       </span>
@@ -51,23 +49,23 @@ interface RowProps {
 
 function IdentityRow({ icon: Icon, label, value, linked, mono }: RowProps) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5">
+    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-[#181B1F] px-3 py-2.5">
       <div
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-          linked ? 'bg-teal-100 text-teal-700' : 'bg-slate-200 text-slate-400'
+          linked ? 'bg-[#10B981]/15 text-[#10B981]' : 'bg-white/[0.05] text-[#8A94A6]'
         }`}
       >
         <Icon className="h-4 w-4" />
       </div>
 
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#8A94A6]">
           {label}
           <Hint />
         </p>
         <p
           className={`truncate text-sm font-bold ${
-            linked ? 'text-slate-800' : 'text-slate-400'
+            linked ? 'text-[#F5F7FA]' : 'text-[#8A94A6]'
           } ${mono && linked ? 'font-mono tracking-wider' : ''}`}
         >
           {value}
@@ -77,8 +75,8 @@ function IdentityRow({ icon: Icon, label, value, linked, mono }: RowProps) {
       <span
         className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
           linked
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-            : 'border-slate-200 bg-white text-slate-400'
+            ? 'border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]'
+            : 'border-white/[0.08] bg-[#121417] text-[#8A94A6]'
         }`}
       >
         {linked ? 'Active' : 'None'}
@@ -100,12 +98,12 @@ export default function HardwareIdentityCard({
     <section className={`${CARD} p-5`}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-[#8A94A6]">
             Hardware Identity
           </p>
-          <h2 className="mt-0.5 text-sm font-extrabold tracking-tight">Gate credentials</h2>
+          <h2 className="mt-0.5 text-sm font-bold tracking-tight text-[#F5F7FA]">Gate credentials</h2>
         </div>
-        <Cpu className={`h-5 w-5 ${anyLinked ? 'text-teal-600' : 'text-slate-300'}`} />
+        <Cpu className={`h-5 w-5 ${anyLinked ? 'text-[#10B981]' : 'text-[#8A94A6]'}`} />
       </div>
 
       <div className="space-y-2">
@@ -125,7 +123,7 @@ export default function HardwareIdentityCard({
         />
       </div>
 
-      <p className="mt-3 text-[11px] font-medium leading-relaxed text-slate-500">
+      <p className="mt-3 text-[11px] font-medium leading-relaxed text-[#8A94A6]">
         {anyLinked
           ? 'These are assigned by the gym’s card reader and fingerprint scanner. Tap your card or finger at the turnstile — nothing here is ever typed or shared.'
           : 'No card or fingerprint is registered yet. Visit the front desk to enrol — these details are created by the gate hardware, not typed by hand.'}
