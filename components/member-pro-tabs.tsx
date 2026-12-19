@@ -138,10 +138,50 @@ interface IndianFoodItem {
 }
 
 interface MemberProPanelProps {
-  mode: 'workout' | 'diet';
+  mode: 'workout' | 'diet' | 'progress';
   tenantId: string | null;
   memberId: string | null;
   onFlash: (msg: string) => void;
+}
+
+interface AnalyticsPayload {
+  summary: {
+    workouts_7d: number;
+    workouts_target: number;
+    nutrition_adherence_pct: number;
+    target_calories: number;
+    latest_ema_kg: number | null;
+    weekly_rate_kg: number | null;
+    weigh_ins_7d: number;
+  };
+  adaptation: {
+    action: 'decrease' | 'increase' | 'hold';
+    delta_kcal: number;
+    reason: string;
+    can_apply: boolean;
+  };
+  deload: {
+    recommended: boolean;
+    reason: string | null;
+  };
+  strength_progression: Array<{
+    exercise_name: string;
+    current_e1rm: number;
+    best_e1rm: number;
+    delta_4w_kg: number;
+    has_pr: boolean;
+    trend: Array<{ date: string; e1rm: number; weight_kg: number }>;
+  }>;
+  muscle_volume: Array<{
+    muscle: string;
+    working_sets: number;
+    volume_kg: number;
+  }>;
+  weight_trend: Array<{
+    log_date: string;
+    weight_kg: number;
+    ema_7d: number | null;
+  }>;
 }
 
 const CARD = 'rounded-2xl border border-white/[0.07] bg-[#121417]';
@@ -246,6 +286,11 @@ export default function MemberProPanel({
   const [latestWeight, setLatestWeight] = useState<{ weight_kg: number; ema_7d: number | null } | null>(null);
   const [weightBusy, setWeightBusy] = useState(false);
 
+  // Analytics state (Progress tab)
+  const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
+  const [adaptationDismissed, setAdaptationDismissed] = useState(false);
+  const [applyingAdjustment, setApplyingAdjustment] = useState(false);
+
   const scopeQuery = useMemo(() => {
     const p = new URLSearchParams();
     if (tenantId) p.set('tenant_id', tenantId);
@@ -323,6 +368,20 @@ export default function MemberProPanel({
           if (logsRes.ok && logsJson?.ok && logsJson.exercise_history) {
             setHistoryMap(logsJson.exercise_history);
           }
+        } else if (mode === 'progress') {
+          const anaRes = await fetch(`/api/member/pro/analytics${scopeQuery}`, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          const anaJson = (await anaRes.json().catch(() => null)) as
+            | (AnalyticsPayload & { ok?: boolean; error?: string })
+            | null;
+          if (!anaRes.ok || !anaJson?.ok) {
+            setLoadError(anaJson?.error ?? 'Could not load weekly fitness report.');
+            return;
+          }
+          setAnalytics(anaJson);
         } else {
           const dateQs = scopeQuery ? `${scopeQuery}&date=${logDate}` : `?date=${logDate}`;
           const [nutRes, waterRes, weightRes] = await Promise.all([
@@ -975,10 +1034,42 @@ export default function MemberProPanel({
     }
   }
 
+  async function handleApplyCalorieAdjustment(deltaKcal: number) {
+    setApplyingAdjustment(true);
+    try {
+      const res = await fetch('/api/member/pro/analytics/apply-adjustment', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          member_id: memberId,
+          delta_kcal: deltaKcal,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        target_calories?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        onFlash(json.error ?? 'Could not apply calorie adjustment.');
+        return;
+      }
+      setAdaptationDismissed(true);
+      await loadProData();
+      onFlash(`Daily target updated to ${json.target_calories} kcal`);
+    } catch {
+      onFlash('Could not apply calorie adjustment.');
+    } finally {
+      setApplyingAdjustment(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className={`${CARD} p-6 text-center text-sm text-[#8A94A6]`}>
-        Loading {mode === 'workout' ? 'Workout' : 'Diet & Macros'}…
+        Loading {mode === 'workout' ? 'Workout' : mode === 'progress' ? 'Weekly Report' : 'Diet & Macros'}…
       </div>
     );
   }
@@ -1003,6 +1094,28 @@ export default function MemberProPanel({
 
   // ---- Editorial Dark Pro Paywall Card (WHOOP / Apple Fitness style) -------
   if (!pro?.active || canonicalState !== 'active') {
+    if (mode === 'progress') {
+      return (
+        <section className={`${CARD} flex items-center justify-between gap-3 p-4`}>
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#10B981]">
+              VYRONIQ PRO
+            </p>
+            <p className="mt-0.5 text-xs font-semibold text-[#F5F7FA]">
+              Unlock Weekly Fitness Report &amp; 14-Day Adaptation
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkoutBusy}
+            onClick={() => void handleCheckout()}
+            className="shrink-0 rounded-xl bg-[#F5F7FA] px-3 py-2 text-xs font-semibold text-[#0A0B0D] disabled:opacity-60"
+          >
+            {checkoutBusy ? '…' : '₹49/mo'}
+          </button>
+        </section>
+      );
+    }
     return (
       <section className={`${CARD} p-5 space-y-5`}>
         <div>
@@ -1085,7 +1198,241 @@ export default function MemberProPanel({
         </button>
       </div>
 
-      {mode === 'workout' ? (
+      {mode === 'progress' ? (
+        analytics ? (
+          <div className="space-y-4">
+            {/* Top 3 KPI Tiles */}
+            <div className="grid grid-cols-3 gap-2">
+              <section className={`${CARD} p-3`}>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+                  Workouts
+                </p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[#F5F7FA]">
+                  {analytics.summary.workouts_7d}
+                  <span className="text-xs font-normal text-[#8A94A6]">
+                    /{analytics.summary.workouts_target}
+                  </span>
+                </p>
+                <p className="text-[10px] text-[#8A94A6]">Last 7d</p>
+              </section>
+              <section className={`${CARD} p-3`}>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+                  Adherence
+                </p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[#10B981]">
+                  {analytics.summary.nutrition_adherence_pct}%
+                </p>
+                <p className="text-[10px] tabular-nums text-[#8A94A6]">
+                  {analytics.summary.target_calories} kcal
+                </p>
+              </section>
+              <section className={`${CARD} p-3`}>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+                  7d EMA
+                </p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[#F5F7FA]">
+                  {analytics.summary.latest_ema_kg !== null ? `${analytics.summary.latest_ema_kg}kg` : '—'}
+                </p>
+                <p className="text-[10px] tabular-nums text-[#8A94A6]">
+                  {analytics.summary.weekly_rate_kg !== null
+                    ? `${analytics.summary.weekly_rate_kg >= 0 ? '+' : ''}${analytics.summary.weekly_rate_kg}/wk`
+                    : `${analytics.summary.weigh_ins_7d} logs`}
+                </p>
+              </section>
+            </div>
+
+            {/* Explainable 14-Day Adaptation / Deload Card */}
+            {((analytics.adaptation.can_apply && !adaptationDismissed) || analytics.deload.recommended) && (
+              <section className={`${CARD} border-[#10B981]/30 p-4 space-y-2.5`}>
+                {analytics.adaptation.can_apply && !adaptationDismissed && (
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#10B981]">
+                      14-Day Calorie Adaptation
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#F5F7FA]">
+                      {analytics.adaptation.reason}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={applyingAdjustment}
+                        onClick={() => void handleApplyCalorieAdjustment(analytics.adaptation.delta_kcal)}
+                        className="rounded-xl bg-[#10B981] px-3.5 py-2 text-xs font-semibold text-[#0A0B0D] disabled:opacity-60"
+                      >
+                        {applyingAdjustment ? 'Applying…' : 'Apply Adjustment'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdaptationDismissed(true)}
+                        className="rounded-xl border border-white/[0.08] bg-[#181B1F] px-3 py-2 text-xs text-[#8A94A6]"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {analytics.deload.recommended && analytics.deload.reason && (
+                  <div className="border-t border-white/[0.06] pt-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                      Recovery Notice
+                    </p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#F5F7FA]">
+                      {analytics.deload.reason}
+                    </p>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Strength Progression (4-week e1RM sparklines) */}
+            <section className={`${CARD} p-4 space-y-3`}>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[#F5F7FA]">Strength Progression</h3>
+                <span className="text-[10px] uppercase tracking-wider text-[#8A94A6]">4w e1RM</span>
+              </div>
+              {analytics.strength_progression.length === 0 ? (
+                <p className="text-xs text-[#8A94A6]">
+                  Log working sets in the Workout tab to see your 4-week e1RM trends.
+                </p>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {analytics.strength_progression.map((item) => {
+                    const pts = item.trend;
+                    const minV = Math.min(...pts.map((p) => p.e1rm));
+                    const maxV = Math.max(...pts.map((p) => p.e1rm));
+                    const span = Math.max(1, maxV - minV);
+                    const poly = pts
+                      .map((p, idx) => {
+                        const x = pts.length === 1 ? 30 : Math.round((idx / (pts.length - 1)) * 60);
+                        const y = Math.round(20 - ((p.e1rm - minV) / span) * 16);
+                        return `${x},${y}`;
+                      })
+                      .join(' ');
+                    return (
+                      <div key={item.exercise_name} className="flex items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-semibold text-[#F5F7FA]">
+                              {item.exercise_name}
+                            </p>
+                            {item.has_pr && (
+                              <span className="rounded bg-[#10B981]/20 px-1 text-[9px] font-bold text-[#10B981]">
+                                PR
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] tabular-nums text-[#8A94A6]">
+                            e1RM {item.current_e1rm} kg
+                            {item.delta_4w_kg !== 0 && (
+                              <span className={item.delta_4w_kg > 0 ? ' text-[#10B981]' : ' text-amber-400'}>
+                                {' '}
+                                ({item.delta_4w_kg > 0 ? '+' : ''}
+                                {item.delta_4w_kg} kg)
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        {pts.length >= 2 && (
+                          <svg width="64" height="24" viewBox="0 0 64 24" className="shrink-0">
+                            <polyline
+                              fill="none"
+                              stroke="#10B981"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={poly}
+                            />
+                          </svg>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Muscle-Group Volume (Working Sets / Week) */}
+            <section className={`${CARD} p-4 space-y-3`}>
+              <h3 className="text-sm font-bold text-[#F5F7FA]">Weekly Muscle Volume</h3>
+              {analytics.muscle_volume.length === 0 ? (
+                <p className="text-xs text-[#8A94A6]">No working sets logged in the last 7 days.</p>
+              ) : (
+                <div className="space-y-2">
+                  {analytics.muscle_volume.map((m) => {
+                    const maxSets = Math.max(...analytics.muscle_volume.map((x) => x.working_sets), 1);
+                    const pct = Math.round((m.working_sets / maxSets) * 100);
+                    return (
+                      <div key={m.muscle} className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="capitalize text-[#F5F7FA]">
+                            {m.muscle.replace('_', ' ')}
+                          </span>
+                          <span className="tabular-nums text-[#8A94A6]">
+                            {m.working_sets} sets · {m.volume_kg.toLocaleString('en-IN')} kg
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                          <div className="h-full rounded-full bg-[#10B981]" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Weight Trend Sparkline */}
+            {analytics.weight_trend.length >= 2 && (
+              <section className={`${CARD} p-4 space-y-2`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#F5F7FA]">Weight Trend (28d)</h3>
+                  <span className="text-[11px] tabular-nums text-[#8A94A6]">
+                    Daily vs 7d EMA
+                  </span>
+                </div>
+                {(() => {
+                  const pts = analytics.weight_trend;
+                  const vals = pts.flatMap((p) => [Number(p.weight_kg), Number(p.ema_7d ?? p.weight_kg)]);
+                  const minW = Math.min(...vals);
+                  const maxW = Math.max(...vals);
+                  const span = Math.max(0.5, maxW - minW);
+                  const rawPoly = pts
+                    .map((p, i) => {
+                      const x = Math.round((i / (pts.length - 1)) * 280);
+                      const y = Math.round(44 - ((Number(p.weight_kg) - minW) / span) * 36);
+                      return `${x},${y}`;
+                    })
+                    .join(' ');
+                  const emaPoly = pts
+                    .map((p, i) => {
+                      const x = Math.round((i / (pts.length - 1)) * 280);
+                      const y = Math.round(44 - ((Number(p.ema_7d ?? p.weight_kg) - minW) / span) * 36);
+                      return `${x},${y}`;
+                    })
+                    .join(' ');
+                  return (
+                    <svg viewBox="0 0 280 50" className="h-14 w-full">
+                      <polyline
+                        fill="none"
+                        stroke="rgba(138,148,166,0.45)"
+                        strokeWidth="1.5"
+                        points={rawPoly}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke="#10B981"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        points={emaPoly}
+                      />
+                    </svg>
+                  );
+                })()}
+              </section>
+            )}
+          </div>
+        ) : null
+      ) : mode === 'workout' ? (
         <>
           {/* Live Session Summary Bar */}
           <section className={`${CARD} px-4 py-3`}>

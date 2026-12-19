@@ -727,7 +727,14 @@ export default function MemberDashboard() {
           />
         )}
         {tab === 'progress' && data && (
-          <HealthTab
+          <div className="space-y-4">
+            <MemberProPanel
+              mode="progress"
+              tenantId={data?.tenant_id || pass?.tenant_id || session?.tenantId || null}
+              memberId={memberId || null}
+              onFlash={flash}
+            />
+            <HealthTab
             data={data}
             onFlash={flash}
             onSaved={refresh}
@@ -741,6 +748,7 @@ export default function MemberDashboard() {
             onOpenProfile={() => setProfileOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
           />
+          </div>
         )}
         {tab === 'workout' && (
           <MemberProPanel
