@@ -2,15 +2,49 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import {
+  ArrowRight,
+  Building2,
+  Download,
+  Eye,
+  EyeOff,
+  Loader2,
+  UserRound,
+} from 'lucide-react';
 import { writeSession, type GymSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
-import { hardSignOut, isLoggedOutLanding } from '@/lib/logout';
-import { Dumbbell, Lock, ArrowRight, Phone, Eye, EyeOff, Building2, UserRound, LogOut, Download } from 'lucide-react';
-import Link from 'next/link';
+import { isLoggedOutLanding } from '@/lib/logout';
+
+/**
+ * Minimal architectural V-wing mark aligned with the Vyroniq brand asset
+ * (`assets/icon.png`, mirrored at `public/vyroniq-logo.png`). Designed without
+ * glow or box wrappers for crisp legibility on dark obsidian surfaces.
+ */
+function VyroniqMark({ className = 'h-6 w-6' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 64 52"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        d="M5 6h11.5L32 34.5 41.2 21.8l5.1 3.7L36.2 44.5c-1.1 1.6-2.5 2.5-4.2 2.5-1.7 0-3.1-.9-4.1-2.5L5 6Z"
+        fill="#F4F4F5"
+      />
+      <path
+        d="M36.5 23.2 47.4 6H60L42.3 28.4l-5.8-5.2Z"
+        fill="#0EA5E9"
+      />
+    </svg>
+  );
+}
 
 function GoogleIcon() {
   return (
-    <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden="true">
+    <svg viewBox="0 0 48 48" className="h-4 w-4 shrink-0" aria-hidden="true">
       <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
       <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
       <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
@@ -116,7 +150,7 @@ export function LoginForm() {
 
       finish(result.session);
     } catch {
-      setErrorMsg('Sign-in failed: could not reach the server.');
+      setErrorMsg('Could not reach the server. Please try again.');
       setLoading(false);
     }
   }
@@ -234,9 +268,7 @@ export function LoginForm() {
 
     const { data: subscription } = supabase.auth.onAuthStateChange((event: any, session: any) => {
       if (cancelled) return;
-
       if (event === 'TOKEN_REFRESHED') return;
-
       if (session) void completeGoogleLogin(session.access_token);
     });
 
@@ -247,211 +279,238 @@ export function LoginForm() {
   }, []);
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#060908] text-slate-100 flex flex-col justify-center items-center p-4 selection:bg-[#00FF66]/20 selection:text-[#00FF66]">
-      {/* Subtle ambient neon glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-40 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-[#00FF66]/10 blur-[120px]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-40 right-1/4 h-80 w-80 rounded-full bg-emerald-500/10 blur-[120px]"
-      />
-
-      <div className="relative z-10 w-full max-w-sm rounded-3xl border border-white/10 bg-white/[0.04] p-7 sm:p-8 shadow-2xl shadow-black/60 backdrop-blur-xl">
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#00FF66]/15 border border-[#00FF66]/30 text-[#00FF66] flex items-center justify-center shadow-[0_0_20px_rgba(0,255,102,0.15)]">
-              <Dumbbell className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="font-extrabold text-lg tracking-tight text-white">VYRONIQ</h1>
-              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-emerald-400/80">
-                Gym OS · Access Portal
-              </span>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00FF66]/25 bg-[#00FF66]/10 px-2.5 py-0.5 text-[10px] font-mono text-[#00FF66]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#00FF66] animate-pulse" />
-            LIVE
+    <main className="min-h-screen bg-[#0B0D0E] text-[#F4F4F5] antialiased flex flex-col lg:grid lg:grid-cols-12">
+      {/* Desktop quiet brand column */}
+      <aside className="hidden lg:flex lg:col-span-6 flex-col justify-between p-12 xl:p-16 border-r border-white/[0.06]">
+        <div className="flex items-center gap-2.5">
+          <VyroniqMark className="h-6 w-7" />
+          <span className="text-[15px] font-semibold tracking-[0.06em] text-[#F4F4F5]">
+            VYRONIQ
           </span>
         </div>
 
-        {isDualRole && portalChoice && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-              <p className="text-sm font-semibold text-amber-200">You have both accounts</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-300/80">
-                This number is registered as a gym owner and as a member. Pick where
-                you want to go.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void choosePortal(portalChoice.owner, 'owner')}
-              className="w-full flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-left transition hover:border-[#00FF66]/40 hover:bg-[#00FF66]/5 active:scale-[0.99]"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#00FF66]/15 text-[#00FF66]">
-                <Building2 className="h-5 w-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold text-white">Continue to Owner Console</span>
-                <span className="block text-[11px] text-slate-400">
-                  Roster, hardware gate, store &amp; billing
-                </span>
-              </span>
-              <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void choosePortal(portalChoice.member, 'member')}
-              className="w-full flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-4 text-left transition hover:border-indigo-400/40 hover:bg-indigo-500/10 active:scale-[0.99]"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
-                <UserRound className="h-5 w-5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold text-white">Continue to Member App</span>
-                <span className="block text-[11px] text-slate-400">
-                  Your pass, workouts, streak &amp; store
-                </span>
-              </span>
-              <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPortalChoice(null)}
-              className="w-full py-2 text-[11px] font-medium text-slate-400 hover:text-white transition"
-            >
-              Use a different account
-            </button>
-          </div>
-        )}
-
-        {!isDualRole && loggedOut && (
-          <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5">
-            <LogOut className="mt-0.5 h-4 w-4 shrink-0 text-[#00FF66]" />
-            <div>
-              <p className="text-xs font-semibold text-emerald-200">You have been signed out</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-emerald-300/80">
-                Your session and saved tokens were cleared from this device.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {errorMsg && (
-          <div role="alert" className="mb-5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium">
-            {errorMsg}
-          </div>
-        )}
-
-        <form onSubmit={handleLogin} className={isDualRole ? 'hidden' : 'space-y-4'}>
-          <div>
-            <label htmlFor="login-identifier" className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
-              Mobile Number / @Handle / Email
-            </label>
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <input
-                id="login-identifier"
-                required
-                autoFocus
-                autoComplete="username"
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="9569272339 · @rahul · email"
-                className="w-full bg-black/40 border border-white/10 focus:border-[#00FF66]/70 focus:ring-2 focus:ring-[#00FF66]/15 rounded-xl pl-10 pr-4 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none transition"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="login-secret" className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
-              Password <span className="text-[#00FF66]">*</span>
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-              <input
-                id="login-secret"
-                type={showSecret ? 'text' : 'password'}
-                maxLength={72}
-                required
-                autoComplete="current-password"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                placeholder="Your password"
-                className="w-full bg-black/40 border border-white/10 focus:border-[#00FF66]/70 focus:ring-2 focus:ring-[#00FF66]/15 rounded-xl pl-10 pr-11 py-2.5 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none transition"
-              />
-              <button
-                type="button"
-                onClick={() => setShowSecret((shown) => !shown)}
-                aria-label={showSecret ? 'Hide password' : 'Show password'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-400 hover:text-[#00FF66] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00FF66]/50 transition"
-              >
-                {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading || googleBusy}
-            className="w-full py-3 bg-[#00FF66] hover:bg-[#1aff77] text-black font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(0,255,102,0.22)] active:scale-[0.99] disabled:opacity-50"
-          >
-            {loading ? 'Authenticating...' : 'Sign In'} <ArrowRight className="w-4 h-4" />
-          </button>
-        </form>
-
-        <div className="mt-3 flex items-center justify-between">
-          <Link
-            href="/member"
-            className="text-[11px] text-slate-400 hover:text-[#00FF66] font-mono transition"
-          >
-            Direct Pass →
-          </Link>
-          <Link
-            href="/forgot-password"
-            className="text-[11px] text-slate-400 hover:text-[#00FF66] font-mono transition"
-          >
-            Forgot password?
-          </Link>
+        <div className="max-w-md space-y-4">
+          <h2 className="text-[32px] leading-[1.15] font-semibold tracking-[-0.03em] text-[#F4F4F5]">
+            The operating system for modern gyms.
+          </h2>
+          <p className="text-[15px] leading-relaxed text-[#8A8F98]">
+            Memberships, gate access, attendance, billing, and member communication in one calm, reliable workspace.
+          </p>
         </div>
 
-        <div className="my-5 flex items-center gap-3 text-[10px] font-mono uppercase tracking-widest text-slate-500">
-          <span className="h-px flex-1 bg-white/10" />
-          or continue with
-          <span className="h-px flex-1 bg-white/10" />
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void signInWithGoogle()}
-          disabled={loading || googleBusy}
-          className="w-full py-3 bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/10 font-semibold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
-        >
-          <GoogleIcon />
-          {googleBusy ? 'Opening Google…' : 'Continue with Google'}
-        </button>
-
-        <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span className="font-mono">VYRONIQ OS</span>
+        <div className="flex items-center justify-between text-[12px] text-[#5E636A]">
+          <span>© 2026 Vyroniq</span>
           <a
             href="/downloads/vyroniq-gym.apk"
             download
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-[#00FF66]/40 hover:text-[#00FF66]"
+            className="inline-flex items-center gap-1.5 text-[#8A8F98] hover:text-[#F4F4F5] transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
-            Download App
+            Download Android App
           </a>
         </div>
-      </div>
+      </aside>
+
+      {/* Sign-in column */}
+      <section className="flex-1 lg:col-span-6 flex flex-col items-center justify-center px-6 py-12">
+        <div className="w-full max-w-[360px] transition-all duration-300 ease-out">
+          {/* Mobile brand mark */}
+          <div className="mb-8 flex items-center justify-center gap-2.5 lg:hidden">
+            <VyroniqMark className="h-6 w-7" />
+            <span className="text-[15px] font-semibold tracking-[0.06em] text-[#F4F4F5]">
+              VYRONIQ
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-white/[0.08] bg-[#111315] p-7">
+            <header className="mb-6">
+              <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#F4F4F5]">
+                {isDualRole ? 'Choose workspace' : 'Sign in to Vyroniq'}
+              </h1>
+              <p className="mt-1.5 text-[13px] text-[#8A8F98]">
+                {isDualRole
+                  ? 'Select which portal you want to open.'
+                  : 'Enter your account details to continue.'}
+              </p>
+            </header>
+
+            {!isDualRole && loggedOut && (
+              <p className="mb-4 rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-[12px] text-[#9CA3AF]">
+                You have been signed out of this device.
+              </p>
+            )}
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-rose-500/25 bg-rose-500/[0.08] px-3 py-2.5 text-[12px] leading-relaxed text-rose-300"
+              >
+                {errorMsg}
+              </div>
+            )}
+
+            {isDualRole && portalChoice ? (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => void choosePortal(portalChoice.owner, 'owner')}
+                  className="w-full flex items-center gap-3 rounded-lg border border-[#23272A] bg-[#0D0F10] px-3.5 py-3 text-left transition-colors hover:border-white/20 hover:bg-white/[0.03] active:scale-[0.995]"
+                >
+                  <Building2 className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium text-[#F4F4F5]">
+                      Owner console
+                    </span>
+                    <span className="block text-[12px] text-[#8A8F98]">
+                      Roster, access control, store &amp; billing
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#5E636A]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void choosePortal(portalChoice.member, 'member')}
+                  className="w-full flex items-center gap-3 rounded-lg border border-[#23272A] bg-[#0D0F10] px-3.5 py-3 text-left transition-colors hover:border-white/20 hover:bg-white/[0.03] active:scale-[0.995]"
+                >
+                  <UserRound className="h-4 w-4 shrink-0 text-[#A1A1AA]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium text-[#F4F4F5]">
+                      Member app
+                    </span>
+                    <span className="block text-[12px] text-[#8A8F98]">
+                      Pass, workouts, streaks &amp; store
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#5E636A]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPortalChoice(null)}
+                  className="w-full pt-2 text-[12px] text-[#8A8F98] hover:text-[#F4F4F5] transition-colors"
+                >
+                  Use a different account
+                </button>
+              </div>
+            ) : (
+              <>
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="login-identifier"
+                      className="mb-1.5 block text-[12px] font-medium text-[#A1A1AA]"
+                    >
+                      Phone, handle, or email
+                    </label>
+                    <input
+                      id="login-identifier"
+                      required
+                      autoFocus
+                      autoComplete="username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="9876543210 or name@gym.com"
+                      className="h-11 w-full rounded-lg border border-[#23272A] bg-[#0D0F10] px-3.5 text-[14px] text-[#F4F4F5] placeholder:text-[#52525B] transition-colors focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/10"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label
+                        htmlFor="login-secret"
+                        className="text-[12px] font-medium text-[#A1A1AA]"
+                      >
+                        Password
+                      </label>
+                      <Link
+                        href="/forgot-password"
+                        className="text-[12px] text-[#8A8F98] hover:text-[#F4F4F5] transition-colors"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="login-secret"
+                        type={showSecret ? 'text' : 'password'}
+                        maxLength={72}
+                        required
+                        autoComplete="current-password"
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value)}
+                        placeholder="Enter password"
+                        className="h-11 w-full rounded-lg border border-[#23272A] bg-[#0D0F10] pl-3.5 pr-11 text-[14px] text-[#F4F4F5] placeholder:text-[#52525B] transition-colors focus:border-white/30 focus:outline-none focus:ring-1 focus:ring-white/10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSecret((shown) => !shown)}
+                        aria-label={showSecret ? 'Hide password' : 'Show password'}
+                        className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-md text-[#71717A] transition-colors hover:text-[#E4E4E7] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+                      >
+                        {showSecret ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading || googleBusy}
+                    className="h-11 w-full rounded-lg bg-[#F4F4F5] text-[13px] font-semibold text-[#09090B] transition-all hover:bg-white active:scale-[0.995] disabled:opacity-50 inline-flex items-center justify-center gap-2"
+                  >
+                    {loading ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Signing in…
+                      </>
+                    ) : (
+                      'Continue'
+                    )}
+                  </button>
+                </form>
+
+                <div className="my-5 flex items-center gap-3 text-[11px] text-[#5E636A]">
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                  <span>or</span>
+                  <span className="h-px flex-1 bg-white/[0.07]" />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void signInWithGoogle()}
+                  disabled={loading || googleBusy}
+                  className="h-11 w-full rounded-lg border border-[#23272A] bg-[#0D0F10] text-[13px] font-medium text-[#E4E4E7] transition-colors hover:border-white/20 hover:bg-white/[0.03] active:scale-[0.995] disabled:opacity-50 inline-flex items-center justify-center gap-2.5"
+                >
+                  <GoogleIcon />
+                  {googleBusy ? 'Opening Google…' : 'Continue with Google'}
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Quiet secondary links below the card */}
+          <div className="mt-5 flex items-center justify-between px-1 text-[12px] text-[#71717A]">
+            <Link
+              href="/member"
+              className="hover:text-[#F4F4F5] transition-colors"
+            >
+              Open Direct Pass →
+            </Link>
+            <a
+              href="/downloads/vyroniq-gym.apk"
+              download
+              className="inline-flex items-center gap-1 hover:text-[#F4F4F5] transition-colors lg:hidden"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Android App
+            </a>
+          </div>
+        </div>
+      </section>
     </main>
   );
 }
-
-
-
