@@ -114,11 +114,11 @@ export function calculateNutritionTargets(
 }
 
 export type SplitTemplateKey =
-  | '3d_full_body'
-  | '4d_upper_lower'
-  | '5d_hybrid'
-  | '6d_ppl_2x'
+  | 'full_body'
+  | 'upper_lower'
+  | 'ppl'
   | 'bro_split'
+  | 'arnold_split'
   | 'custom';
 
 export interface SplitSelection {
@@ -126,65 +126,158 @@ export interface SplitSelection {
   label: string;
   days_per_week: number;
   day_labels: string[];
+  trainer_note: string;
 }
+
+const CUSTOM_FOCUS_LABELS: Record<string, string> = {
+  chest: 'Chest',
+  back: 'Back',
+  shoulders: 'Shoulders',
+  arms: 'Arms',
+  legs: 'Legs',
+  upper: 'Upper',
+  lower: 'Lower',
+  full_body: 'Full Body A',
+  push: 'Push',
+  pull: 'Pull',
+};
 
 export function selectWorkoutSplit(
   daysPerWeek: number,
   goal: FitnessGoal,
   experience: FitnessExperience,
-  preferredSplit?: string | null
+  preferredSplit?: string | null,
+  customDayFocuses?: string[] | null
 ): SplitSelection {
   const days = Math.min(7, Math.max(1, Math.round(daysPerWeek || 4)));
+  const pref = (preferredSplit ?? 'auto').trim().toLowerCase();
+  const goalLabel = goal.replace('_', ' ');
 
-  if (preferredSplit === 'bro_split') {
+  if (pref === 'full_body') {
+    return {
+      key: 'full_body',
+      label: '3-Day Full Body',
+      days_per_week: 3,
+      day_labels: ['Full Body A', 'Full Body B', 'Full Body C'],
+      trainer_note: `High-frequency 3-day Full Body hits every muscle 3×/week — ideal for ${goalLabel} with recovery days between sessions.`,
+    };
+  }
+
+  if (pref === 'upper_lower') {
+    return {
+      key: 'upper_lower',
+      label: '4-Day Upper / Lower',
+      days_per_week: 4,
+      day_labels: ['Upper A', 'Lower A', 'Upper B', 'Lower B'],
+      trainer_note: `4-day Upper / Lower balances compound strength and hypertrophy volume with 2×/week muscle frequency for ${goalLabel}.`,
+    };
+  }
+
+  if (pref === 'ppl') {
+    if (days <= 4) {
+      return {
+        key: 'ppl',
+        label: '3-Day Push / Pull / Legs',
+        days_per_week: 3,
+        day_labels: ['Push', 'Pull', 'Legs'],
+        trainer_note: `3-day PPL groups synergistic movement patterns cleanly for focused ${goalLabel} sessions.`,
+      };
+    }
+    return {
+      key: 'ppl',
+      label: '6-Day Push / Pull / Legs (2x)',
+      days_per_week: 6,
+      day_labels: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B'],
+      trainer_note: `6-day PPL × 2 maximizes weekly volume and 2× frequency for ${goalLabel}.`,
+    };
+  }
+
+  if (pref === 'bro_split') {
     return {
       key: 'bro_split',
       label: '5-Day Bro Split',
       days_per_week: 5,
       day_labels: ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs'],
-    };
-  }
-  if (preferredSplit === 'custom') {
-    return {
-      key: 'custom',
-      label: `${days}-Day Custom Split`,
-      days_per_week: days,
-      day_labels: Array.from({ length: days }, (_, i) => `Day ${i + 1}`),
+      trainer_note: `5-day Bro Split dedicates each session to one primary muscle group for deep hypertrophy focus.`,
     };
   }
 
+  if (pref === 'arnold_split') {
+    return {
+      key: 'arnold_split',
+      label: '6-Day Arnold Split',
+      days_per_week: 6,
+      day_labels: [
+        'Chest & Back A',
+        'Shoulders & Arms A',
+        'Legs A',
+        'Chest & Back B',
+        'Shoulders & Arms B',
+        'Legs B',
+      ],
+      trainer_note: `6-day Arnold Split pairs antagonist Chest & Back and Shoulders & Arms 2×/week for high-density hypertrophy.`,
+    };
+  }
+
+  if (pref === 'custom') {
+    const labels =
+      Array.isArray(customDayFocuses) && customDayFocuses.length > 0
+        ? customDayFocuses.slice(0, 7).map((f, i) => CUSTOM_FOCUS_LABELS[f.toLowerCase()] ?? `Day ${i + 1}`)
+        : Array.from({ length: days }, (_, i) =>
+            ['Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full Body A', 'Arms'][i % 7]
+          );
+    return {
+      key: 'custom',
+      label: `${labels.length}-Day Custom Split`,
+      days_per_week: labels.length,
+      day_labels: labels,
+      trainer_note: `Custom ${labels.length}-day hybrid split tailored to your selected muscle priorities.`,
+    };
+  }
+
+  // Auto (Recommended) based on daysPerWeek + goal + experience
   if (days <= 3) {
     return {
-      key: '3d_full_body',
+      key: 'full_body',
       label: '3-Day Full Body',
       days_per_week: 3,
       day_labels: ['Full Body A', 'Full Body B', 'Full Body C'],
+      trainer_note: `Recommended: 3-day Full Body gives ${experience} lifters 3×/week stimulus for ${goalLabel} in 3 sessions.`,
     };
   }
   if (days === 4) {
     return {
-      key: '4d_upper_lower',
+      key: 'upper_lower',
       label: '4-Day Upper / Lower',
       days_per_week: 4,
       day_labels: ['Upper A', 'Lower A', 'Upper B', 'Lower B'],
+      trainer_note: `Recommended: 4-day Upper / Lower hits every muscle 2×/week with optimal recovery for ${goalLabel}.`,
     };
   }
   if (days === 5) {
+    if (goal === 'bodybuilding' && experience === 'advanced') {
+      return {
+        key: 'bro_split',
+        label: '5-Day Bro Split',
+        days_per_week: 5,
+        day_labels: ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs'],
+        trainer_note: `Recommended: 5-day Bro Split gives advanced bodybuilders dedicated single-muscle volume.`,
+      };
+    }
     return {
-      key: '5d_hybrid',
-      label: goal === 'bodybuilding' && experience === 'advanced' ? '5-Day Bro Split' : '5-Day Upper/Lower + PPL Hybrid',
+      key: 'custom',
+      label: '5-Day PPL + Upper / Lower',
       days_per_week: 5,
-      day_labels:
-        goal === 'bodybuilding' && experience === 'advanced'
-          ? ['Chest', 'Back', 'Shoulders', 'Arms', 'Legs']
-          : ['Push', 'Pull', 'Legs', 'Upper', 'Lower'],
+      day_labels: ['Push', 'Pull', 'Legs', 'Upper', 'Lower'],
+      trainer_note: `Recommended: 5-day PPL + Upper/Lower hits every muscle 2×/week across 5 sessions for ${goalLabel}.`,
     };
   }
   return {
-    key: '6d_ppl_2x',
+    key: 'ppl',
     label: '6-Day Push / Pull / Legs (2x)',
     days_per_week: 6,
     day_labels: ['Push A', 'Pull A', 'Legs A', 'Push B', 'Pull B', 'Legs B'],
+    trainer_note: `Recommended: 6-day PPL × 2 delivers peak weekly volume for ${goalLabel}.`,
   };
 }
 

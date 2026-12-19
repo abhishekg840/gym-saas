@@ -82,6 +82,10 @@ const DAY_PATTERNS: Record<string, string[][]> = {
   Back: [['vertical_pull'], ['horizontal_pull'], ['hinge'], ['anti_extension']],
   Shoulders: [['vertical_push'], ['isolation_shoulder'], ['horizontal_pull']],
   Arms: [['elbow_flexion'], ['elbow_extension'], ['anti_extension']],
+  'Chest & Back A': [['horizontal_push'], ['vertical_pull'], ['incline_push'], ['horizontal_pull'], ['horizontal_adduction']],
+  'Chest & Back B': [['incline_push'], ['horizontal_pull'], ['horizontal_push'], ['vertical_pull'], ['horizontal_adduction']],
+  'Shoulders & Arms A': [['vertical_push'], ['isolation_shoulder'], ['elbow_flexion'], ['elbow_extension'], ['anti_extension']],
+  'Shoulders & Arms B': [['vertical_push'], ['isolation_shoulder'], ['elbow_extension'], ['elbow_flexion'], ['anti_extension']],
 };
 
 function buildCatalogPlan(
@@ -92,9 +96,10 @@ function buildCatalogPlan(
   durationMin: number,
   availableEquipment: string[],
   injuries: string[],
-  preferredSplit?: string | null
+  preferredSplit?: string | null,
+  customDayFocuses?: string[] | null
 ) {
-  const split = selectWorkoutSplit(daysPerWeek, goal, experience, preferredSplit);
+  const split = selectWorkoutSplit(daysPerWeek, goal, experience, preferredSplit, customDayFocuses);
   const injurySet = new Set(injuries.map((i) => i.toLowerCase()));
   const equipSet = new Set(availableEquipment.map((e) => e.toLowerCase()));
 
@@ -196,7 +201,8 @@ function buildCatalogPlan(
   return {
     split_key: split.key,
     split_name: split.label,
-    summary: `${split.days_per_week} days/week · ${goal.replace('_', ' ')} · ${repMin}-${repMax} reps (RIR ${targetRir}).`,
+    trainer_note: split.trainer_note,
+    summary: split.trainer_note,
     days,
   };
 }
@@ -323,6 +329,9 @@ export async function POST(request: Request) {
     body.preferred_split !== undefined
       ? String(body.preferred_split ?? '').trim() || null
       : (existingProfile?.preferred_split ?? null);
+  const customDayFocuses = Array.isArray(body.custom_day_focuses)
+    ? body.custom_day_focuses.map(String)
+    : null;
 
   await supabaseAdmin.from('member_fitness_profiles').upsert(
     {
@@ -350,7 +359,8 @@ export async function POST(request: Request) {
     durationMin,
     equipment,
     injuries,
-    preferredSplit
+    preferredSplit,
+    customDayFocuses
   );
 
   await supabaseAdmin

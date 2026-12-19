@@ -184,6 +184,22 @@ interface AnalyticsPayload {
     weight_kg: number;
     ema_7d: number | null;
   }>;
+  activity_timeline?: Array<{
+    date: string;
+    workout: {
+      exercises_count: number;
+      exercises_preview: string[];
+      working_sets: number;
+      volume_kg: number;
+      prs: number;
+    } | null;
+    nutrition: {
+      calories: number;
+      protein_g: number;
+      target_calories: number;
+      target_protein_g: number;
+    } | null;
+  }>;
 }
 
 const CARD = 'rounded-2xl border border-white/[0.07] bg-[#121417]';
@@ -232,6 +248,13 @@ export default function MemberProPanel({
   const [weightKg, setWeightKg] = useState('70');
   const [heightCm, setHeightCm] = useState('172');
   const [daysPerWeek, setDaysPerWeek] = useState('4');
+  const [preferredSplit, setPreferredSplit] = useState('auto');
+  const [customDayFocuses, setCustomDayFocuses] = useState<string[]>([
+    'push',
+    'pull',
+    'legs',
+    'upper',
+  ]);
   const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlanRow | null>(null);
   const [activeDayIdx, setActiveDayIdx] = useState(0);
   const [showProfileForm, setShowProfileForm] = useState(false);
@@ -656,6 +679,11 @@ export default function MemberProPanel({
           weight_kg: Number(weightKg),
           height_cm: Number(heightCm),
           days_per_week: Number(daysPerWeek),
+          preferred_split: preferredSplit,
+          custom_day_focuses:
+            preferredSplit === 'custom'
+              ? customDayFocuses.slice(0, Number(daysPerWeek) || 4)
+              : undefined,
         }),
       });
       const json = (await res.json()) as { ok?: boolean; plan?: WorkoutPlanRow; error?: string };
@@ -1596,6 +1624,52 @@ export default function MemberProPanel({
                 })()}
               </section>
             )}
+
+            {/* Activity History Timeline (never overwrites past sessions/nutrition) */}
+            {analytics.activity_timeline && analytics.activity_timeline.length > 0 && (
+              <section className={`${CARD} p-4 space-y-3`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#F5F7FA]">Activity History</h3>
+                  <span className="text-[10px] uppercase tracking-wider text-[#8A94A6]">Timeline</span>
+                </div>
+                <div className="divide-y divide-white/[0.06]">
+                  {analytics.activity_timeline.map((item) => (
+                    <div key={item.date} className="py-2.5 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold tabular-nums text-[#F5F7FA]">
+                          {new Date(`${item.date}T00:00:00`).toLocaleDateString('en-IN', {
+                            weekday: 'short',
+                            day: 'numeric',
+                            month: 'short',
+                          })}
+                        </span>
+                        {item.workout && item.workout.prs > 0 && (
+                          <span className="rounded bg-[#10B981]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#10B981]">
+                            {item.workout.prs} PR{item.workout.prs > 1 ? 's' : ''}
+                          </span>
+                        )}
+                      </div>
+                      {item.workout && (
+                        <p className="text-[11px] tabular-nums text-[#8A94A6]">
+                          <span className="font-medium text-[#F5F7FA]">Workout:</span>{' '}
+                          {item.workout.working_sets} sets · {item.workout.volume_kg.toLocaleString('en-IN')} kg
+                          {item.workout.exercises_preview.length > 0
+                            ? ` (${item.workout.exercises_preview.join(', ')})`
+                            : ''}
+                        </p>
+                      )}
+                      {item.nutrition && (
+                        <p className="text-[11px] tabular-nums text-[#8A94A6]">
+                          <span className="font-medium text-[#F5F7FA]">Nutrition:</span>{' '}
+                          {item.nutrition.calories} / {item.nutrition.target_calories} kcal ·{' '}
+                          {item.nutrition.protein_g}g / {item.nutrition.target_protein_g}g P
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         ) : null
       ) : mode === 'workout' ? (
@@ -1716,7 +1790,19 @@ export default function MemberProPanel({
                     <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
                       Days/Wk
                     </label>
-                    <select value={daysPerWeek} onChange={(e) => setDaysPerWeek(e.target.value)} className={INPUT}>
+                    <select
+                      value={daysPerWeek}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDaysPerWeek(val);
+                        const count = Math.min(7, Math.max(1, Number(val) || 4));
+                        setCustomDayFocuses((prev) => {
+                          const defaults = ['push', 'pull', 'legs', 'upper', 'lower', 'full_body', 'arms'];
+                          return Array.from({ length: count }, (_, idx) => prev[idx] ?? defaults[idx]);
+                        });
+                      }}
+                      className={INPUT}
+                    >
                       <option value="3">3 days</option>
                       <option value="4">4 days</option>
                       <option value="5">5 days</option>
@@ -1724,6 +1810,59 @@ export default function MemberProPanel({
                     </select>
                   </div>
                 </div>
+
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold uppercase text-[#8A94A6]">
+                    Training Split
+                  </label>
+                  <select
+                    value={preferredSplit}
+                    onChange={(e) => setPreferredSplit(e.target.value)}
+                    className={INPUT}
+                  >
+                    <option value="auto">Auto (Recommended)</option>
+                    <option value="full_body">Full Body (3 days)</option>
+                    <option value="upper_lower">Upper / Lower (4 days)</option>
+                    <option value="ppl">Push / Pull / Legs (3d or 6d)</option>
+                    <option value="bro_split">Bro Split (5 days)</option>
+                    <option value="arnold_split">Arnold Split (6 days)</option>
+                    <option value="custom">Custom / Hybrid Split</option>
+                  </select>
+                </div>
+
+                {preferredSplit === 'custom' && (
+                  <div className="space-y-1.5 rounded-xl border border-white/[0.07] bg-[#181B1F] p-2.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8A94A6]">
+                      Custom Day Focuses
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {customDayFocuses.map((focus, idx) => (
+                        <select
+                          key={idx}
+                          value={focus}
+                          onChange={(e) => {
+                            const next = [...customDayFocuses];
+                            next[idx] = e.target.value;
+                            setCustomDayFocuses(next);
+                          }}
+                          className="rounded-lg border border-white/[0.08] bg-[#121417] px-2 py-1.5 text-xs text-[#F5F7FA]"
+                        >
+                          <option value="push">Day {idx + 1}: Push</option>
+                          <option value="pull">Day {idx + 1}: Pull</option>
+                          <option value="legs">Day {idx + 1}: Legs</option>
+                          <option value="upper">Day {idx + 1}: Upper</option>
+                          <option value="lower">Day {idx + 1}: Lower</option>
+                          <option value="chest">Day {idx + 1}: Chest</option>
+                          <option value="back">Day {idx + 1}: Back</option>
+                          <option value="shoulders">Day {idx + 1}: Shoulders</option>
+                          <option value="arms">Day {idx + 1}: Arms</option>
+                          <option value="full_body">Day {idx + 1}: Full Body</option>
+                        </select>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={generatingWorkout}
@@ -1741,7 +1880,12 @@ export default function MemberProPanel({
             <section className={`${CARD} p-4 space-y-3`}>
               <div>
                 <p className="text-xs font-bold text-[#F5F7FA]">{workoutPlan.plan_json.split_name}</p>
-                <p className="text-[11px] text-[#8A94A6]">{currentDay.focus}</p>
+                {workoutPlan.plan_json.summary && (
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[#8A94A6]">
+                    {workoutPlan.plan_json.summary}
+                  </p>
+                )}
+                <p className="mt-1 text-[11px] font-semibold text-[#10B981]">{currentDay.focus}</p>
               </div>
 
               <div className="flex gap-1.5 overflow-x-auto pb-1">

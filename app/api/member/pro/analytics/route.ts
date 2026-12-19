@@ -17,6 +17,7 @@ interface WorkoutLogRow {
 interface NutritionLogRow {
   log_date: string;
   calories: number;
+  protein_g?: number | null;
 }
 
 interface WeightLogRow {
@@ -68,7 +69,7 @@ export async function GET(request: Request) {
       .order('logged_at', { ascending: true }),
     supabaseAdmin
       .from('member_nutrition_logs')
-      .select('log_date, calories')
+      .select('log_date, calories, protein_g')
       .eq('tenant_id', ctx.tenantId)
       .eq('member_id', ctx.memberId)
       .gte('log_date', dateDaysAgo(14))
@@ -173,9 +174,12 @@ export async function GET(request: Request) {
     goal: (profile?.goal ?? 'muscle_gain') as FitnessGoal,
   });
   const targetCalories = Number(profile?.target_calories ?? fallbackTargets.target_calories);
+  const targetProteinG = Number(profile?.target_protein_g ?? fallbackTargets.target_protein_g);
   const dailyCalMap = new Map<string, number>();
+  const dailyProMap = new Map<string, number>();
   for (const row of (nutritionLogs ?? []) as NutritionLogRow[]) {
     dailyCalMap.set(row.log_date, (dailyCalMap.get(row.log_date) ?? 0) + Number(row.calories || 0));
+    dailyProMap.set(row.log_date, (dailyProMap.get(row.log_date) ?? 0) + Number(row.protein_g || 0));
   }
   const loggedDays14d = dailyCalMap.size;
   let onTargetDays = 0;
@@ -274,6 +278,58 @@ export async function GET(request: Request) {
           : null,
   };
 
+  // 8. Chronological Activity History Timeline (last 14 active dates)
+  const workoutByDate = new Map<
+    string,
+    { exercises: Set<string>; working_sets: number; volume_kg: number; prs: number }
+  >();
+  for (const l of workingLogs) {
+    if (l.logged_at < cutoff28d) continue;
+    const d = l.logged_at.slice(0, 10);
+    const entry = workoutByDate.get(d) ?? {
+      exercises: new Set<string>(),
+      working_sets: 0,
+      volume_kg: 0,
+      prs: 0,
+    };
+    entry.exercises.add(l.exercise_name);
+    entry.working_sets += 1;
+    entry.volume_kg += Math.round(Number(l.weight_kg || 0) * Number(l.reps || 0));
+    if (l.is_pr) entry.prs += 1;
+    workoutByDate.set(d, entry);
+  }
+
+  const allDates = new Set<string>([...workoutByDate.keys(), ...dailyCalMap.keys()]);
+  const activityTimeline = Array.from(allDates)
+    .sort((a, b) => (a < b ? 1 : -1))
+    .slice(0, 14)
+    .map((date) => {
+      const w = workoutByDate.get(date);
+      const cal = dailyCalMap.get(date);
+      const pro = dailyProMap.get(date);
+      return {
+        date,
+        workout: w
+          ? {
+              exercises_count: w.exercises.size,
+              exercises_preview: Array.from(w.exercises).slice(0, 3),
+              working_sets: w.working_sets,
+              volume_kg: w.volume_kg,
+              prs: w.prs,
+            }
+          : null,
+        nutrition:
+          cal !== undefined
+            ? {
+                calories: Math.round(cal),
+                protein_g: Math.round((pro ?? 0) * 10) / 10,
+                target_calories: targetCalories,
+                target_protein_g: targetProteinG,
+              }
+            : null,
+      };
+    });
+
   return NextResponse.json({
     ok: true,
     summary: {
@@ -290,5 +346,6 @@ export async function GET(request: Request) {
     strength_progression: strengthProgression,
     muscle_volume: muscleVolume,
     weight_trend: weights,
+    activity_timeline: activityTimeline,
   });
 }
