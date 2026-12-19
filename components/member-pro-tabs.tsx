@@ -6,10 +6,13 @@ import {
   Award,
   Check,
   CheckCircle2,
+  ChevronDown,
+  Droplets,
   Dumbbell,
   Flame,
   Plus,
   RefreshCw,
+  Scale,
   Timer,
   Trash2,
   Utensils,
@@ -208,16 +211,40 @@ export default function MemberProPanel({
 
   // Diet & Macros state
   const [dietType, setDietType] = useState<'veg' | 'eggetarian' | 'non_veg'>('veg');
+  const [budgetTier, setBudgetTier] = useState<'low' | 'mid' | 'high'>('mid');
+  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dietPlan, setDietPlan] = useState<DietPlanRow | null>(null);
+  const [nutritionTargets, setNutritionTargets] = useState<{
+    bmr: number;
+    tdee: number;
+    target_calories: number;
+    target_protein_g: number;
+    target_carbs_g: number;
+    target_fats_g: number;
+    water_target_ml: number;
+    explanation: string;
+  } | null>(null);
+  const [showCalcExplain, setShowCalcExplain] = useState(false);
   const [generatingDiet, setGeneratingDiet] = useState(false);
   const [nutritionLogs, setNutritionLogs] = useState<NutritionLogRow[]>([]);
   const [totals, setTotals] = useState({ calories: 0, protein_g: 0, carbs_g: 0, fats_g: 0 });
   const [catalog, setCatalog] = useState<IndianFoodItem[]>([]);
   const [mealSlot, setMealSlot] = useState<'breakfast' | 'lunch' | 'snack' | 'dinner'>('snack');
+  const [customFoodModalOpen, setCustomFoodModalOpen] = useState(false);
   const [customFoodName, setCustomFoodName] = useState('');
+  const [customFoodServing, setCustomFoodServing] = useState('1 bowl (150g)');
+  const [customFoodGrams, setCustomFoodGrams] = useState('150');
   const [customFoodCal, setCustomFoodCal] = useState('');
   const [customFoodPro, setCustomFoodPro] = useState('');
+  const [customFoodCarbs, setCustomFoodCarbs] = useState('');
+  const [customFoodFats, setCustomFoodFats] = useState('');
   const [loggingFood, setLoggingFood] = useState(false);
+  const [waterMl, setWaterMl] = useState(0);
+  const [waterTargetMl, setWaterTargetMl] = useState(3000);
+  const [waterBusy, setWaterBusy] = useState(false);
+  const [weightInput, setWeightInput] = useState('');
+  const [latestWeight, setLatestWeight] = useState<{ weight_kg: number; ema_7d: number | null } | null>(null);
+  const [weightBusy, setWeightBusy] = useState(false);
 
   const scopeQuery = useMemo(() => {
     const p = new URLSearchParams();
@@ -297,16 +324,30 @@ export default function MemberProPanel({
             setHistoryMap(logsJson.exercise_history);
           }
         } else {
-          const nutRes = await fetch(`/api/member/pro/nutrition${scopeQuery}`, {
-            credentials: 'same-origin',
-            cache: 'no-store',
-            signal: controller.signal,
-          });
+          const dateQs = scopeQuery ? `${scopeQuery}&date=${logDate}` : `?date=${logDate}`;
+          const [nutRes, waterRes, weightRes] = await Promise.all([
+            fetch(`/api/member/pro/nutrition${dateQs}`, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: controller.signal,
+            }),
+            fetch(`/api/member/pro/water${dateQs}`, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: controller.signal,
+            }),
+            fetch(`/api/member/pro/weight${scopeQuery}`, {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              signal: controller.signal,
+            }),
+          ]);
           const nutJson = (await nutRes.json().catch(() => null)) as {
             ok?: boolean;
             logs?: NutritionLogRow[];
             totals?: { calories: number; protein_g: number; carbs_g: number; fats_g: number };
             diet_plan?: DietPlanRow | null;
+            targets?: typeof nutritionTargets;
             catalog?: IndianFoodItem[];
             error?: string;
           } | null;
@@ -320,7 +361,29 @@ export default function MemberProPanel({
             setDietPlan(nutJson.diet_plan);
             setDietType(nutJson.diet_plan.diet_type);
           }
+          if (nutJson.targets) setNutritionTargets(nutJson.targets);
           if (nutJson.catalog) setCatalog(nutJson.catalog);
+
+          const waterJson = (await waterRes.json().catch(() => null)) as {
+            ok?: boolean;
+            total_ml?: number;
+            target_ml?: number;
+          } | null;
+          if (waterRes.ok && waterJson?.ok) {
+            setWaterMl(Number(waterJson.total_ml ?? 0));
+            setWaterTargetMl(Number(waterJson.target_ml ?? 3000));
+          }
+
+          const weightJson = (await weightRes.json().catch(() => null)) as {
+            ok?: boolean;
+            logs?: Array<{ weight_kg: number; ema_7d: number | null }>;
+          } | null;
+          if (weightRes.ok && weightJson?.ok && Array.isArray(weightJson.logs) && weightJson.logs[0]) {
+            setLatestWeight({
+              weight_kg: Number(weightJson.logs[0].weight_kg),
+              ema_7d: weightJson.logs[0].ema_7d ? Number(weightJson.logs[0].ema_7d) : null,
+            });
+          }
         }
       }
     } catch (err) {
@@ -333,7 +396,7 @@ export default function MemberProPanel({
       clearTimeout(timeout);
       setLoading(false);
     }
-  }, [mode, scopeQuery]);
+  }, [mode, scopeQuery, logDate]);
 
   useEffect(() => {
     void loadProData();
@@ -692,16 +755,23 @@ export default function MemberProPanel({
           tenant_id: tenantId,
           member_id: memberId,
           diet_type: dietType,
+          budget_tier: budgetTier,
           weight_kg: Number(weightKg) || 70,
           goal,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; diet_plan?: DietPlanRow; error?: string };
+      const json = (await res.json()) as {
+        ok?: boolean;
+        diet_plan?: DietPlanRow;
+        targets?: typeof nutritionTargets;
+        error?: string;
+      };
       if (!res.ok || !json.ok || !json.diet_plan) {
         onFlash(json.error ?? 'Could not generate meal plan.');
         return;
       }
       setDietPlan(json.diet_plan);
+      if (json.targets) setNutritionTargets(json.targets);
       onFlash('Indian meal plan updated.');
     } catch {
       onFlash('Could not generate meal plan.');
@@ -720,6 +790,7 @@ export default function MemberProPanel({
         body: JSON.stringify({
           tenant_id: tenantId,
           member_id: memberId,
+          log_date: logDate,
           catalog_id: item.id,
           meal_slot: mealSlot,
         }),
@@ -743,32 +814,152 @@ export default function MemberProPanel({
     if (!customFoodName.trim()) return;
     setLoggingFood(true);
     try {
-      const res = await fetch('/api/member/pro/nutrition', {
+      const createRes = await fetch('/api/member/pro/foods', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tenant_id: tenantId,
           member_id: memberId,
-          meal_slot: mealSlot,
-          food_name: customFoodName.trim(),
+          name: customFoodName.trim(),
+          serving_label: customFoodServing.trim() || '1 serving',
+          serving_grams: Number(customFoodGrams) || 100,
           calories: Number(customFoodCal) || 0,
           protein_g: Number(customFoodPro) || 0,
+          carbs_g: Number(customFoodCarbs) || 0,
+          fats_g: Number(customFoodFats) || 0,
+          diet_type: dietType,
         }),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok || !json.ok) {
+      const createJson = (await createRes.json().catch(() => null)) as {
+        ok?: boolean;
+        food?: { id: string };
+        error?: string;
+      } | null;
+
+      const logRes = await fetch('/api/member/pro/nutrition', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          createRes.ok && createJson?.ok && createJson.food?.id
+            ? {
+                tenant_id: tenantId,
+                member_id: memberId,
+                log_date: logDate,
+                meal_slot: mealSlot,
+                food_id: createJson.food.id,
+              }
+            : {
+                tenant_id: tenantId,
+                member_id: memberId,
+                log_date: logDate,
+                meal_slot: mealSlot,
+                food_name: customFoodName.trim(),
+                quantity_label: customFoodServing.trim() || null,
+                calories: Number(customFoodCal) || 0,
+                protein_g: Number(customFoodPro) || 0,
+                carbs_g: Number(customFoodCarbs) || 0,
+                fats_g: Number(customFoodFats) || 0,
+              }
+        ),
+      });
+      const json = (await logRes.json()) as { ok?: boolean; error?: string };
+      if (!logRes.ok || !json.ok) {
         onFlash(json.error ?? 'Could not add food.');
         return;
       }
       setCustomFoodName('');
       setCustomFoodCal('');
       setCustomFoodPro('');
+      setCustomFoodCarbs('');
+      setCustomFoodFats('');
+      setCustomFoodModalOpen(false);
       await loadProData();
     } catch {
       onFlash('Could not add food.');
     } finally {
       setLoggingFood(false);
+    }
+  }
+
+  async function handleScaleFood(id: string, scaleFactor: number) {
+    try {
+      const res = await fetch('/api/member/pro/nutrition', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          member_id: memberId,
+          id,
+          scale_factor: scaleFactor,
+        }),
+      });
+      if (res.ok) await loadProData();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleLogWater(amountMl: number) {
+    setWaterBusy(true);
+    try {
+      const res = await fetch('/api/member/pro/water', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          member_id: memberId,
+          log_date: logDate,
+          amount_ml: amountMl,
+        }),
+      });
+      if (res.ok) {
+        setWaterMl((w) => w + amountMl);
+        onFlash(`+${amountMl} ml water logged`);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setWaterBusy(false);
+    }
+  }
+
+  async function handleLogWeight(e: React.FormEvent) {
+    e.preventDefault();
+    const val = Number(weightInput);
+    if (!Number.isFinite(val) || val <= 20 || val >= 350) return;
+    setWeightBusy(true);
+    try {
+      const res = await fetch('/api/member/pro/weight', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          member_id: memberId,
+          log_date: logDate,
+          weight_kg: val,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        log?: { weight_kg: number; ema_7d: number | null };
+      };
+      if (res.ok && json.ok && json.log) {
+        setLatestWeight({
+          weight_kg: Number(json.log.weight_kg),
+          ema_7d: json.log.ema_7d ? Number(json.log.ema_7d) : null,
+        });
+        setWeightInput('');
+        onFlash(`Weight logged: ${val} kg`);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setWeightBusy(false);
     }
   }
 
@@ -1398,47 +1589,200 @@ export default function MemberProPanel({
         </>
       ) : (
         <>
-          {/* Daily Macro Progress */}
+          {/* Top Nutrition Card: Calorie Ring + Macro Cards + Formula Explanation */}
+          {(() => {
+            const calTarget = dietPlan?.target_calories ?? nutritionTargets?.target_calories ?? 2200;
+            const proTarget = dietPlan?.target_protein_g ?? nutritionTargets?.target_protein_g ?? 130;
+            const carbTarget = dietPlan?.target_carbs_g ?? nutritionTargets?.target_carbs_g ?? 240;
+            const fatTarget = dietPlan?.target_fats_g ?? nutritionTargets?.target_fats_g ?? 60;
+            const calRemaining = Math.round(calTarget - totals.calories);
+            const ringPct = Math.min(100, Math.round((totals.calories / Math.max(1, calTarget)) * 100));
+            const r = 30;
+            const circ = 2 * Math.PI * r;
+            const dashOffset = circ - (ringPct / 100) * circ;
+
+            return (
+              <section className={`${CARD} p-4 space-y-3`}>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
+                    <Flame className="h-4 w-4 text-[#10B981]" />
+                    Daily Nutrition
+                  </h3>
+                  <input
+                    type="date"
+                    value={logDate}
+                    onChange={(e) => setLogDate(e.target.value)}
+                    className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] tabular-nums text-[#F5F7FA]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-4">
+                  <div className="relative flex h-20 w-20 shrink-0 items-center justify-center">
+                    <svg className="h-20 w-20 -rotate-90" viewBox="0 0 76 76">
+                      <circle
+                        cx="38"
+                        cy="38"
+                        r={r}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.07)"
+                        strokeWidth="6"
+                      />
+                      <circle
+                        cx="38"
+                        cy="38"
+                        r={r}
+                        fill="none"
+                        stroke={calRemaining < 0 ? '#f59e0b' : '#10B981'}
+                        strokeWidth="6"
+                        strokeLinecap="round"
+                        strokeDasharray={circ}
+                        strokeDashoffset={dashOffset}
+                      />
+                    </svg>
+                    <div className="absolute text-center">
+                      <p className="text-sm font-bold tabular-nums text-[#F5F7FA]">
+                        {Math.abs(calRemaining)}
+                      </p>
+                      <p className="text-[9px] uppercase tracking-wider text-[#8A94A6]">
+                        {calRemaining >= 0 ? 'left' : 'over'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid flex-1 grid-cols-3 gap-2">
+                    {[
+                      { label: 'Protein', val: totals.protein_g, target: proTarget, color: 'bg-emerald-400' },
+                      { label: 'Carbs', val: totals.carbs_g, target: carbTarget, color: 'bg-sky-400' },
+                      { label: 'Fats', val: totals.fats_g, target: fatTarget, color: 'bg-amber-400' },
+                    ].map((m) => {
+                      const pct = Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100));
+                      return (
+                        <div key={m.label} className="rounded-xl border border-white/[0.06] bg-[#181B1F] p-2">
+                          <p className="text-[10px] font-medium text-[#8A94A6]">{m.label}</p>
+                          <p className="mt-0.5 text-xs font-bold tabular-nums text-[#F5F7FA]">
+                            {m.val}g
+                          </p>
+                          <p className="text-[10px] tabular-nums text-[#8A94A6]">/ {m.target}g</p>
+                          <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                            <div className={`h-full rounded-full ${m.color}`} style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {nutritionTargets && (
+                  <div className="border-t border-white/[0.06] pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCalcExplain((v) => !v)}
+                      className="flex w-full items-center justify-between text-[11px] font-medium text-[#8A94A6] hover:text-[#F5F7FA]"
+                    >
+                      <span>How this was calculated</span>
+                      <ChevronDown className={`h-3.5 w-3.5 transition ${showCalcExplain ? 'rotate-180' : ''}`} />
+                    </button>
+                    {showCalcExplain && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-[#8A94A6]">
+                        {nutritionTargets.explanation}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
+          {/* Compact Water Intake & Today's Weight Cards */}
+          <div className="grid grid-cols-2 gap-3">
+            <section className={`${CARD} p-3.5 space-y-2`}>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8A94A6]">
+                  <Droplets className="h-3.5 w-3.5 text-sky-400" />
+                  Water
+                </span>
+                <span className="text-xs font-bold tabular-nums text-[#F5F7FA]">
+                  {(waterMl / 1000).toFixed(2)}L
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className="h-full rounded-full bg-sky-400"
+                  style={{ width: `${Math.min(100, Math.round((waterMl / Math.max(1, waterTargetMl)) * 100))}%` }}
+                />
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={waterBusy}
+                  onClick={() => void handleLogWater(250)}
+                  className="flex-1 rounded-lg border border-white/[0.08] bg-[#181B1F] py-1 text-[11px] font-semibold tabular-nums text-[#F5F7FA]"
+                >
+                  +250ml
+                </button>
+                <button
+                  type="button"
+                  disabled={waterBusy}
+                  onClick={() => void handleLogWater(500)}
+                  className="flex-1 rounded-lg border border-white/[0.08] bg-[#181B1F] py-1 text-[11px] font-semibold tabular-nums text-[#F5F7FA]"
+                >
+                  +500ml
+                </button>
+              </div>
+            </section>
+
+            <section className={`${CARD} p-3.5 space-y-2`}>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8A94A6]">
+                  <Scale className="h-3.5 w-3.5 text-[#10B981]" />
+                  Weight
+                </span>
+                <span className="text-xs font-bold tabular-nums text-[#F5F7FA]">
+                  {latestWeight ? `${latestWeight.weight_kg} kg` : '—'}
+                </span>
+              </div>
+              <p className="text-[10px] tabular-nums text-[#8A94A6]">
+                7d EMA: {latestWeight?.ema_7d ? `${latestWeight.ema_7d} kg` : '—'}
+              </p>
+              <form onSubmit={handleLogWeight} className="flex gap-1">
+                <input
+                  type="number"
+                  step="0.1"
+                  min="25"
+                  max="300"
+                  value={weightInput}
+                  onChange={(e) => setWeightInput(e.target.value)}
+                  placeholder="kg"
+                  className="w-full rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] tabular-nums text-[#F5F7FA]"
+                />
+                <button
+                  type="submit"
+                  disabled={weightBusy}
+                  className="rounded-lg bg-[#F5F7FA] px-2 py-1 text-[11px] font-semibold text-[#0A0B0D]"
+                >
+                  Log
+                </button>
+              </form>
+            </section>
+          </div>
+
+          {/* Indian Diet Preset, Budget & Meal Plan */}
           <section className={`${CARD} p-4 space-y-3`}>
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
-                <Flame className="h-4 w-4 text-[#10B981]" />
-                Today&apos;s Nutrition
+                <Utensils className="h-4 w-4 text-[#10B981]" />
+                Indian Meal Plan
               </h3>
-              <span className="text-xs font-semibold tabular-nums text-[#8A94A6]">
-                {totals.calories} / {dietPlan?.target_calories ?? 2200} kcal
-              </span>
+              <select
+                value={budgetTier}
+                onChange={(e) => setBudgetTier(e.target.value as 'low' | 'mid' | 'high')}
+                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-[11px] font-medium text-[#F5F7FA]"
+              >
+                <option value="low">Budget: Low</option>
+                <option value="mid">Budget: Mid</option>
+                <option value="high">Budget: High</option>
+              </select>
             </div>
-
-            {[
-              { label: 'Calories', val: totals.calories, target: dietPlan?.target_calories ?? 2200, unit: 'kcal', color: 'bg-[#10B981]' },
-              { label: 'Protein', val: totals.protein_g, target: dietPlan?.target_protein_g ?? 130, unit: 'g', color: 'bg-emerald-400' },
-              { label: 'Carbs', val: totals.carbs_g, target: dietPlan?.target_carbs_g ?? 240, unit: 'g', color: 'bg-sky-400' },
-              { label: 'Fats', val: totals.fats_g, target: dietPlan?.target_fats_g ?? 60, unit: 'g', color: 'bg-amber-400' },
-            ].map((bar) => {
-              const pct = Math.min(100, Math.round((bar.val / Math.max(1, bar.target)) * 100));
-              return (
-                <div key={bar.label} className="space-y-1">
-                  <div className="flex justify-between text-[11px] font-medium text-[#8A94A6]">
-                    <span>{bar.label}</span>
-                    <span className="tabular-nums text-[#F5F7FA]">
-                      {bar.val} / {bar.target} {bar.unit}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                    <div className={`h-full rounded-full ${bar.color}`} style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-
-          {/* Indian Diet Preset & Meal Plan */}
-          <section className={`${CARD} p-4 space-y-3`}>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-[#F5F7FA]">
-              <Utensils className="h-4 w-4 text-[#10B981]" />
-              Indian Meal Plan
-            </h3>
             <div className="grid grid-cols-3 gap-1.5">
               {[
                 { id: 'veg', label: 'Pure Veg' },
@@ -1490,20 +1834,29 @@ export default function MemberProPanel({
             )}
           </section>
 
-          {/* Quick-Add Indian Foods */}
+          {/* Quick-Add Indian Foods + Full-Macro Modal Trigger */}
           <section className={`${CARD} p-4 space-y-3`}>
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#F5F7FA]">Quick-Add Indian Foods</h3>
-              <select
-                value={mealSlot}
-                onChange={(e) => setMealSlot(e.target.value as 'breakfast' | 'lunch' | 'snack' | 'dinner')}
-                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-xs font-medium text-[#F5F7FA]"
-              >
-                <option value="breakfast">Breakfast</option>
-                <option value="lunch">Lunch</option>
-                <option value="snack">Snack</option>
-                <option value="dinner">Dinner</option>
-              </select>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#F5F7FA]">Log Food</h3>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={mealSlot}
+                  onChange={(e) => setMealSlot(e.target.value as 'breakfast' | 'lunch' | 'snack' | 'dinner')}
+                  className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1 text-xs font-medium text-[#F5F7FA]"
+                >
+                  <option value="breakfast">Breakfast</option>
+                  <option value="lunch">Lunch</option>
+                  <option value="snack">Snack</option>
+                  <option value="dinner">Dinner</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setCustomFoodModalOpen(true)}
+                  className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1 text-xs font-semibold text-[#F5F7FA]"
+                >
+                  + Custom
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -1526,65 +1879,159 @@ export default function MemberProPanel({
               ))}
             </div>
 
-            <form onSubmit={handleCustomFoodSubmit} className="grid grid-cols-4 gap-1.5 border-t border-white/[0.06] pt-2">
-              <input
-                value={customFoodName}
-                onChange={(e) => setCustomFoodName(e.target.value)}
-                placeholder="Custom food"
-                className="col-span-2 rounded-lg border border-white/[0.08] bg-[#181B1F] px-2.5 py-1.5 text-xs text-[#F5F7FA] placeholder:text-[#8A94A6]"
-              />
-              <input
-                type="number"
-                min="0"
-                value={customFoodCal}
-                onChange={(e) => setCustomFoodCal(e.target.value)}
-                placeholder="kcal"
-                className="rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1.5 text-xs tabular-nums text-[#F5F7FA] placeholder:text-[#8A94A6]"
-              />
-              <div className="flex gap-1">
-                <input
-                  type="number"
-                  min="0"
-                  value={customFoodPro}
-                  onChange={(e) => setCustomFoodPro(e.target.value)}
-                  placeholder="P(g)"
-                  className="w-full rounded-lg border border-white/[0.08] bg-[#181B1F] px-2 py-1.5 text-xs tabular-nums text-[#F5F7FA] placeholder:text-[#8A94A6]"
-                />
-                <button
-                  type="submit"
-                  disabled={loggingFood}
-                  className="rounded-lg bg-[#F5F7FA] px-2.5 text-xs font-semibold text-[#0A0B0D]"
-                >
-                  Add
-                </button>
-              </div>
-            </form>
-
-            {nutritionLogs.length > 0 && (
-              <div className="divide-y divide-white/[0.06] border-t border-white/[0.06] pt-1">
-                {nutritionLogs.map((log) => (
-                  <div key={log.id} className="flex items-center justify-between py-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="truncate font-medium text-[#F5F7FA]">
-                        {log.food_name} {log.quantity_label ? `(${log.quantity_label})` : ''}
-                      </p>
-                      <p className="text-[10px] tabular-nums text-[#8A94A6]">
-                        {log.meal_slot} · {log.calories} kcal · {log.protein_g}g protein
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteFood(log.id)}
-                      className="p-1 text-[#8A94A6] hover:text-rose-400"
-                      title="Delete entry"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+            {/* Meal Slot Sections */}
+            {(['breakfast', 'lunch', 'snack', 'dinner'] as const).map((slotKey) => {
+              const slotRows = nutritionLogs.filter((l) => l.meal_slot === slotKey);
+              if (slotRows.length === 0) return null;
+              const slotCal = Math.round(slotRows.reduce((s, r) => s + Number(r.calories || 0), 0));
+              const slotPro = Math.round(slotRows.reduce((s, r) => s + Number(r.protein_g || 0), 0) * 10) / 10;
+              return (
+                <div key={slotKey} className="border-t border-white/[0.06] pt-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="uppercase tracking-wider text-[#8A94A6]">{slotKey}</span>
+                    <span className="tabular-nums text-[#F5F7FA]">
+                      {slotCal} kcal · {slotPro}g P
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="divide-y divide-white/[0.06]">
+                    {slotRows.map((log) => (
+                      <div key={log.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-[#F5F7FA]">
+                            {log.food_name} {log.quantity_label ? `(${log.quantity_label})` : ''}
+                          </p>
+                          <p className="text-[10px] tabular-nums text-[#8A94A6]">
+                            {log.calories} kcal · {log.protein_g}g P · {log.carbs_g}g C · {log.fats_g}g F
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleScaleFood(log.id, 0.5)}
+                            className="rounded border border-white/[0.08] bg-[#181B1F] px-1.5 py-0.5 text-[10px] tabular-nums text-[#8A94A6]"
+                          >
+                            0.5×
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleScaleFood(log.id, 1.5)}
+                            className="rounded border border-white/[0.08] bg-[#181B1F] px-1.5 py-0.5 text-[10px] tabular-nums text-[#8A94A6]"
+                          >
+                            1.5×
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteFood(log.id)}
+                            className="p-1 text-[#8A94A6] hover:text-rose-400"
+                            title="Delete entry"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </section>
+
+          {/* Full-Macro Custom Food Modal */}
+          {customFoodModalOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+              onClick={() => setCustomFoodModalOpen(false)}
+            >
+              <div
+                className="w-full max-w-sm rounded-2xl border border-white/[0.1] bg-[#121417] p-5 text-[#F5F7FA] space-y-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold">Add Custom Food</h3>
+                  <button
+                    type="button"
+                    onClick={() => setCustomFoodModalOpen(false)}
+                    className="rounded-lg p-1 text-[#8A94A6]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <form onSubmit={handleCustomFoodSubmit} className="space-y-2.5">
+                  <input
+                    required
+                    value={customFoodName}
+                    onChange={(e) => setCustomFoodName(e.target.value)}
+                    placeholder="Food name (e.g. Besan Chilla)"
+                    className={INPUT}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={customFoodServing}
+                      onChange={(e) => setCustomFoodServing(e.target.value)}
+                      placeholder="Serving (e.g. 2 pcs)"
+                      className={INPUT}
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={customFoodGrams}
+                      onChange={(e) => setCustomFoodGrams(e.target.value)}
+                      placeholder="Grams"
+                      className={INPUT}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={customFoodCal}
+                      onChange={(e) => setCustomFoodCal(e.target.value)}
+                      placeholder="Calories (kcal)"
+                      className={INPUT}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      required
+                      value={customFoodPro}
+                      onChange={(e) => setCustomFoodPro(e.target.value)}
+                      placeholder="Protein (g)"
+                      className={INPUT}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={customFoodCarbs}
+                      onChange={(e) => setCustomFoodCarbs(e.target.value)}
+                      placeholder="Carbs (g)"
+                      className={INPUT}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={customFoodFats}
+                      onChange={(e) => setCustomFoodFats(e.target.value)}
+                      placeholder="Fats (g)"
+                      className={INPUT}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loggingFood}
+                    className="w-full rounded-xl bg-[#10B981] py-2.5 text-sm font-semibold text-[#0A0B0D] disabled:opacity-60"
+                  >
+                    {loggingFood ? 'Saving…' : 'Save & Log Food'}
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
